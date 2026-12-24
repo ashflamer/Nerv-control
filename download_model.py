@@ -43,7 +43,7 @@ def setup_speech():
         print(f"[speech] Offline speech model already present: {VOSK_MODEL_DIR.name} ✔")
         return
     url = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
-    print(f"[speech] Downloading offline speech model (~40 MB, one-time)…")
+    print("[speech] Downloading offline speech model (~40 MB, one-time)…")
     VOSK_MODEL_DIR.parent.mkdir(parents=True, exist_ok=True)
     data = urllib.request.urlopen(url, timeout=300).read()
     zipfile.ZipFile(io.BytesIO(data)).extractall(VOSK_MODEL_DIR.parent)

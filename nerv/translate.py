@@ -8,7 +8,7 @@ it in another, with minimal lag. 100% offline and free:
 Commands: "interpret to spanish" ... "stop interpreting" / "translate <text> to <language>".
 """
 from __future__ import annotations
-import threading
+
 
 LANG_ALIASES = {
     "spanish": "es", "french": "fr", "german": "de", "italian": "it", "portuguese": "pt",

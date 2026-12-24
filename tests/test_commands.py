@@ -252,8 +252,7 @@ def test_ram_guard_escalates_and_relieves():
     orig = B.ram_percent_used
     try:
         B.ram_percent_used = lambda: 99.0   # simulate RAM pressure
-        import nerv.agent
-        import time as _t
+
         g.last_action = 0
         g.check(); g.last_action = 0; g.check(); g.last_action = 0; g.check()
         assert fb.calls == ["shrink", "unload", "stepdown"]   # staged relief, never death
@@ -392,3 +391,39 @@ def test_bare_search_is_web_and_search_for_is_files():
     r2, sp2, _ = make()
     # 'search for report' still routes to file search (Finder parity preserved)
     assert r2.handle("hey nerv search for report")[1] is True
+
+# ---------------- checkup regression tests (bugs found & fixed in full audit) ----------------
+def test_move_mouse_and_drag_no_crash():
+    r, sp, _ = make()
+    assert r.handle("hey nerv move mouse up 200")[1] is True     # was crashing: str.group()
+    assert r.handle("hey nerv move mouse to 300 400")[1] is True
+    assert r.handle("hey nerv drag from 100,100 to 500,500")[1] is True  # was crashing: str.groups()
+
+def test_cancel_shutdown_never_crashes():
+    r, sp, _ = make()
+    assert r.handle("hey nerv cancel shutdown")[1] is True      # was crashing on non-Windows
+
+def test_brain_always_picks_models_before_setup():
+    from nerv.brain import Brain
+    s = Settings(); s.brain_backend = "none"                    # Ollama not installed/running
+    b = Brain(s)
+    assert b.text_model != "" and b.vision_model != ""         # hardware fit known BEFORE setup
+    assert b.text_ladder != []
+
+def test_custom_commands_skip_comment_keys():
+    from nerv.config import load_custom_commands
+    c = load_custom_commands()
+    assert all(not k.startswith("_") for k in c)               # _comment is not a voice command
+
+def test_agent_does_not_yield_to_its_own_input():
+    import time as _time
+    from nerv.agent import TaskAgent
+    s = Settings(); s.human_yield = True
+    ag = TaskAgent(s, brain=None, stream=FakeStream(), speaker=FakeSpeaker())
+    ag._last_agent_input = _time.time()                        # agent just clicked itself
+    assert ag._check_human_yield() is False                    # our own input must NOT pause us
+
+def test_sleep_and_wake_commands():
+    r, sp, _ = make()
+    assert r.handle("hey nerv stop listening")[1] is True      # now actually stops the mic (wired in main)
+    assert r.handle("hey nerv wake up")[1] is True             # and wakes it again

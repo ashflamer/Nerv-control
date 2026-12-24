@@ -50,6 +50,7 @@ class Router:
         self.sp = speaker; self.s = settings; self.hud = hud
         self.brain = brain; self.agent = agent
         self.interpreter = interpreter; self.overlay = overlay; self.stream = stream
+        self.listener = None       # wired by main.py — enables 'stop listening' / 'wake up' for real
         self.custom = load_custom_commands()
         self.last = ""
         self.typing_mode = False   # seamless talk <-> type switching (Ctrl+D)
@@ -213,7 +214,15 @@ class Router:
         A = actions
         # --- help / status ---
         if t in ("help", "what can you do", "commands", "show commands"): self.say(HELP_TEXT); return HELP_TEXT, True
-        if t in ("stop listening", "go to sleep", "sleep mode", "mute yourself"): self.say("Going to sleep. Say my name to wake me."); return "sleep", True
+        if t in ("stop listening", "go to sleep", "sleep mode", "mute yourself"):
+            self.say("Going to sleep. Press Ctrl+Alt+M or Ctrl+Space when you need me.")
+            if self.listener:
+                threading.Timer(2.0, self.listener.stop).start()   # stop after we finish saying goodbye
+            return "sleep", True
+        if t in ("wake up", "start listening", "resume listening", "unmute yourself"):
+            if self.listener and not self.listener.listening:
+                self.listener.start(); self.say("I'm listening again."); return "wake", True
+            self.say("I'm already listening."); return "wake", True
         if t in ("who are you", "your name"): self.say("I'm Nerv, your voice assistant for Windows."); return "intro", True
         if t in ("thank you", "thanks"): self.say("Anytime."); return "thanks", True
         if t in ("goodbye", "bye", "exit", "quit nerv", "close nerv", "shut up"): self.say("Goodbye."); threading.Timer(1, lambda: __import__("os")._exit(0)).start(); return "bye", True
@@ -274,15 +283,15 @@ class Router:
         m = _extract(r"click (\d+)", t)
         if m and self.hud: self.hud.grid_click(int(m)); return m, True
         if t.startswith("move mouse"):
-            m2 = _extract(r"move mouse (?:to )?(\d+)[ ,]+(\d+)", t)
-            if m2: A.move_mouse(int(m2.group(1)), int(m2.group(2))); return m2, True
-            m2 = _extract(r"move mouse (up|down|left|right)(?: (\d+))?", t)
+            m2 = re.search(r"move mouse (?:to )?(\d+)[ ,]+(\d+)", t)
+            if m2: A.move_mouse(int(m2.group(1)), int(m2.group(2))); return m2.group(0), True
+            m2 = re.search(r"move mouse (up|down|left|right)(?: (\d+))?", t)
             if m2:
                 d = {"up": (0, -int(m2.group(2) or 100)), "down": (0, int(m2.group(2) or 100)),
                      "left": (-int(m2.group(2) or 100), 0), "right": (int(m2.group(2) or 100), 0)}[m2.group(1)]
                 A.move_mouse(dx=d[0], dy=d[1]); return m2.group(1), True
         if t.startswith("drag"):
-            m2 = _extract(r"drag (?:from )?(\d+)[ ,]+(\d+) to (\d+)[ ,]+(\d+)", t)
+            m2 = re.search(r"drag (?:from )?(\d+)[ ,]+(\d+) to (\d+)[ ,]+(\d+)", t)
             if m2: A.drag(*map(int, m2.groups())); return "drag", True
         if t.startswith("scroll"):
             d = "up" if "up" in t else "down"; amt = int(_extract(r"scroll (?:up|down) (\d+)", t) or 5)
@@ -331,7 +340,15 @@ class Router:
         if t in ("shutdown", "shut down", "turn off computer", "turn off"): A.power("shutdown"); self.say("Shutting down in 5 seconds. Say 'cancel shutdown' to stop."); return "shutdown", True
         if t in ("restart", "reboot computer"): A.power("restart"); self.say("Restarting in 5 seconds."); return "restart", True
         if t in ("cancel shutdown", "cancel"): 
-            import subprocess; subprocess.Popen(["shutdown", "/a"]); self.say("Shutdown cancelled."); return "cancel", True
+            try:
+                import subprocess
+                if __import__("nerv.config", fromlist=["is_windows"]).is_windows():
+                    subprocess.Popen(["shutdown", "/a"])
+                else:
+                    print("[dry-run] shutdown /a")
+            except Exception as e:
+                print(f"[action] cancel shutdown: {e}")
+            self.say("Shutdown cancelled."); return "cancel", True
         if t in ("screenshot", "take screenshot", "take a screenshot"): A.screenshot(); self.say("Screenshot saved to Pictures."); return "screenshot", True
         if t in ("start nerv on startup", "run at startup", "enable startup"): A.startup_toggle(True); self.say("Nerv will start with Windows."); return "startup on", True
         if t in ("disable startup", "remove from startup"): A.startup_toggle(False); return "startup off", True

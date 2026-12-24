@@ -196,7 +196,7 @@ Camera/Screen ──► ScreenStream (live feed, RAM only) ──┐
 pip install pytest
 python -m pytest tests/ -v
 ```
-51 tests, OS-independent (dry-run on non-Windows): wake-word gating, apps, calculator, dictation, grid, timers, early execution, hardware-aware model choice (GPU+RAM), context manager bounded memory, RAM guard stages, fallback ladders, speaker/agent/brain survival under failure, compound multi-step commands, song play, WhatsApp calls, browser-specific research search, agent safety (stop/steer/confirm/sensitive detection), interpretation, triggers, speed tiers, overlay colors, privacy.
+57 tests, OS-independent (dry-run on non-Windows): wake-word gating, apps, calculator, dictation, grid, timers, early execution, hardware-aware model choice (GPU+RAM), context manager bounded memory, RAM guard stages, fallback ladders, speaker/agent/brain survival under failure, compound multi-step commands, song play, WhatsApp calls, browser-specific research search, plus audit regressions (mouse/drag, cancel shutdown, pre-setup model pick, self-yield guard, sleep/wake), agent safety (stop/steer/confirm/sensitive detection), interpretation, triggers, speed tiers, overlay colors, privacy.
 
 ## ⚠️ Notes
 - **Microphone permission**: allow mic access when Windows asks (Settings → Privacy → Microphone).

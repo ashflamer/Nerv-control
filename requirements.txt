@@ -18,3 +18,4 @@ pywin32>=306; sys_platform == "win32"  # registry (dark mode, startup)
 # argostranslate>=1.9.0         # fully offline neural translation for "interpret to Spanish"
 # opencv-python>=4.8.0          # webcam look left/right gestures ("camera_gestures": true)
 # llama-cpp-python>=0.2.90      # alternative offline LLM backend (GGUF, GPU offload) if not using Ollama
+# pytesseract>=0.3.10            # optional OCR fallback (needs Tesseract installed) for "click on Send"

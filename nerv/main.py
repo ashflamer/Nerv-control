@@ -83,6 +83,7 @@ def main():
             print(f"[heard] {text}")
             router.handle(text)
     listener = Listener(settings, on_transcript, on_level=hud.set_level, on_early=router.handle_early)
+    router.listener = listener                        # 'stop listening' / 'wake up' now actually work
     listener.start()
 
     # ---- snap trigger (finger snap wakes Nerv) ----

@@ -1,6 +1,6 @@
 """Configuration — no API keys required. Everything offline by default."""
 from __future__ import annotations
-import json, os, sys
+import json, sys
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
@@ -120,13 +120,14 @@ class Settings:
         CONFIG_PATH.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
 
 def load_custom_commands() -> dict:
-    """User-defined commands: {"open my folder": "explorer C:\\\\Users\\\\me\\\\Docs"}"""
+    """User-defined commands: {"open my folder": "explorer ..."}"""
     if CUSTOM_COMMANDS_PATH.exists():
         try:
-            return json.loads(CUSTOM_COMMANDS_PATH.read_text(encoding="utf-8"))
+            data = json.loads(CUSTOM_COMMANDS_PATH.read_text(encoding="utf-8"))
+            return {k.strip().lower(): v for k, v in data.items()
+                    if not str(k).startswith("_") and isinstance(v, str)}  # _comment etc. are not commands
         except Exception:
             return {}
     return {}
-
 def is_windows() -> bool:
     return sys.platform.startswith("win")

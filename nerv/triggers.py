@@ -70,7 +70,7 @@ class CameraGestures:
 
     def available(self) -> bool:
         try:
-            import cv2  # noqa: F401
+            import cv2  # noqa: F401  (availability check)
             return True
         except Exception:
             return False
