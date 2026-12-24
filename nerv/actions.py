@@ -33,6 +33,20 @@ def _type(text):
         import pyautogui; pyautogui.write(text, interval=0.01)
     except Exception as e: print(f"[action] {e}")
 
+def type_fast(text: str, interval: float = 0.01):
+    """Speed-tiered typing used by the agent & interpreter (Deliberate/Balanced/Fast)."""
+    if not is_windows(): print(f"[dry-run type] {text!r}"); return
+    try:
+        import pyautogui; pyautogui.write(text, interval=max(0.0, interval))
+    except Exception as e: print(f"[action] {e}")
+
+def move_mouse_smooth(x: int, y: int, duration: float = 0.2):
+    """Speed-tiered cursor move used by the agent."""
+    if not is_windows(): print(f"[dry-run moveTo {x},{y} in {duration}s]"); return
+    try:
+        import pyautogui; pyautogui.moveTo(x, y, duration=max(0.0, duration))
+    except Exception as e: print(f"[action] {e}")
+
 # ---------- Apps ----------
 def open_app(name: str) -> bool:
     name = name.strip().lower()
