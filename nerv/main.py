@@ -1,4 +1,11 @@
-"""Nerv entry point — wires listener -> router -> speaker + HUD + tray + hotkeys."""
+"""Nerv entry point — wires perception -> brain -> agent -> actions, plus HUD, tray, hotkeys.
+
+Skydive-style, all offline on your own GPU:
+  * live screen streaming (RAM only, zero retention)
+  * wake-word voice + typed commands (Ctrl+D switches seamlessly)
+  * computer-use agent with human yield, Esc×2 emergency stop, sensitive confirmations
+  * on-screen overlays/annotations, 'Show Me' coaching, real-time interpretation
+"""
 from __future__ import annotations
 import sys, threading, time
 from .config import Settings, is_windows
@@ -6,54 +13,143 @@ from .speaker import Speaker
 from .listener import Listener
 from .commands import Router
 from .hud import HUD
+from .brain import Brain
+from .vision import ScreenStream
+from .overlay import Overlay
+from .agent import TaskAgent
+from .translate import Interpreter
+from . import triggers as trig
 
 def main():
     settings = Settings.load()
-    print("=" * 60); print("  NERV — Voice Control for Windows  (macOS parity, offline)")
-    print("  Say: 'Hey Nerv, open Notepad'  •  'Hey Nerv, help' for all commands")
-    print("  Hotkeys: Ctrl+Alt+N push-to-talk  •  Ctrl+Alt+M toggle listening  •  Ctrl+Alt+G grid")
-    print("=" * 60)
+    print("=" * 64)
+    print("  NERV — Offline Computer Use + Voice Control for Windows")
+    print("  Say: 'Hey Nerv, open Notepad'  •  'Hey Nerv, do <any task>'")
+    print("  'Hey Nerv, show me how to ...'  •  'Hey Nerv, help'")
+    print(f"  Hotkeys: {settings.launch_key} summon  •  {settings.mode_switch_key} talk⇄type  •  Esc×2 stop")
+    print("  Privacy: screen & audio stay in RAM only — never recorded, never stored.")
+    print("=" * 64)
 
     hud = HUD(settings)
-    hud_thread = threading.Thread(target=hud.run, daemon=True); hud_thread.start()
+    threading.Thread(target=hud.run, daemon=True).start()
 
     speaker = Speaker(rate=settings.tts_rate, voice=settings.tts_voice, enabled=settings.speak_responses)
     speaker.start()
-    router = Router(speaker, settings, hud=hud)
 
+    # ---- perception & brain ----
+    brain = Brain(settings)
+    print(f"[brain] {brain.describe_status()}")
+    stream = ScreenStream(settings)
+    stream.start()                                    # continuous live screen feed (RAM only)
+    overlay = Overlay(settings)
+    overlay.start()
+    interpreter = Interpreter(settings, brain=brain, speaker=speaker, hud=hud)
+    agent = TaskAgent(settings, brain, stream, speaker, hud=hud, overlay=overlay)
+    router = Router(speaker, settings, hud=hud, brain=brain, agent=agent,
+                    interpreter=interpreter, overlay=overlay, stream=stream)
+
+    # ---- HUD wiring: typed commands, Stop button, push-to-talk ----
+    hud.on_typed_command = lambda txt: router.handle(txt)
+    hud.on_stop = agent.emergency_stop
+    def ptt():
+        hud.set_status("🎤 Listening (push-to-talk)…")
+        settings.always_listening = False             # next utterance is for Nerv regardless of wake word
+        def restore():
+            time.sleep(12); settings.always_listening = True
+        threading.Thread(target=restore, daemon=True).start()
+    hud.on_ptt = ptt
+
+    # ---- voice pipeline ----
     def on_transcript(text, final):
         hud.set_status(f"🎤 {text}" if not final else f"✓ {text}")
         if final:
             print(f"[heard] {text}")
             router.handle(text)
-
-    listener = Listener(settings, on_transcript, on_level=hud.set_level)
+    listener = Listener(settings, on_transcript, on_level=hud.set_level, on_early=router.handle_early)
     listener.start()
+
+    # ---- snap trigger (finger snap wakes Nerv) ----
+    snap = None
+    if getattr(settings, "snap_trigger_enabled", False):
+        def on_snap():
+            act = getattr(settings, "snap_action", "listen")
+            hud.set_status("✨ Snap detected")
+            if act == "listen":
+                speaker.say("Yes?"); ptt()
+            elif act == "toggle_listening":
+                (listener.stop if listener.listening else listener.start)()
+            else:
+                router.handle(act, early=True)
+        snap = trig.SnapDetector(settings, on_snap)
+        listener.on_raw_level = snap.feed_level       # reuse the mic stream (no second mic open)
+        snap.start()
+
+    # ---- camera look-gestures (optional) ----
+    if getattr(settings, "camera_gestures", False):
+        def look_left(): hud.set_status("👈 look left")
+        def look_right(): hud.set_status("👉 look right")
+        cam = trig.CameraGestures(settings, look_left, look_right)
+        if cam.available(): cam.start()
+        else: print("[camera-gestures] opencv not installed — disabled (pip install opencv-python)")
+
     hud.set_status("● Listening… say 'Hey Nerv'")
     speaker.say("Nerv is ready. Say Hey Nerv, then your command.")
 
-    # global hotkeys (Windows only, needs `keyboard` package)
+    # ---- global hotkeys (work from inside ANY app) ----
     if is_windows():
         try:
             import keyboard
+            # Ctrl+Space: summon Nerv from any app (customizable in config.json -> launch_key)
+            keyboard.add_hotkey(settings.launch_key, lambda: (
+                hud.focus_input(), hud.set_status("🎤 Nerv summoned — speak or type")))
+            # Ctrl+D: seamless talk <-> type switching
+            def switch_mode():
+                router.typing_mode = not router.typing_mode
+                hud.flash_mode("type" if router.typing_mode else "voice")
+                if router.typing_mode: hud.focus_input()
+                speaker.say("Typing mode." if router.typing_mode else "Voice mode, I'm listening.")
+            keyboard.add_hotkey(settings.mode_switch_key, switch_mode)
+            # push-to-talk / toggle / grid
             keyboard.add_hotkey(settings.toggle_listening_key, lambda: (
                 listener.stop() if listener.listening else listener.start(),
-                hud.set_status("● Listening…" if not listener.listening else "⏸ Paused")))
+                hud.set_status("● Listening…" if listener.listening else "⏸ Paused")))
             keyboard.add_hotkey(settings.grid_key, hud.show_grid)
-            print(f"[hotkeys] {settings.toggle_listening_key} toggle  •  {settings.grid_key} grid")
+            # Esc twice within 1s: INSTANT EMERGENCY STOP (without closing the app)
+            if getattr(settings, "esc_double_stop", True):
+                state = {"last": 0.0}
+                def on_esc(_e):
+                    now = time.time()
+                    if now - state["last"] < 1.0:
+                        agent.emergency_stop()
+                    state["last"] = now
+                keyboard.on_press_key("esc", on_esc)
+            print(f"[hotkeys] {settings.launch_key} summon • {settings.mode_switch_key} talk⇄type • "
+                  f"{settings.grid_key} grid • Esc×2 emergency stop")
         except Exception as e:
-            print(f"[hotkeys] unavailable ({e}) — voice wake-word still works.")
+            print(f"[hotkeys] unavailable ({e}) — voice + typed commands still work.")
 
-    # tray icon (optional)
+    # ---- console typing (works everywhere, incl. headless) ----
+    def stdin_loop():
+        for line in sys.stdin:
+            line = line.strip()
+            if line: router.handle(line)
+    threading.Thread(target=stdin_loop, daemon=True).start()
+
+    # ---- tray icon (optional) ----
     try:
         import pystray
         from PIL import Image, ImageDraw
         img = Image.new("RGB", (64, 64), "#0b0f1a"); d = ImageDraw.Draw(img)
         d.ellipse([8, 8, 56, 56], fill="#22c55e"); d.text((22, 22), "N", fill="white")
-        def _quit(icon, item): icon.stop(); sys.exit(0)
+        def _quit(icon, item):
+            icon.stop(); sys.exit(0)
+        def _stop_task(icon, item):
+            agent.emergency_stop()
         tray = pystray.Icon("Nerv", img, "Nerv — Voice Control",
-                            menu=pystray.Menu(pystray.MenuItem("Show / Hide HUD", lambda i, it: None),
-                                              pystray.MenuItem("Quit Nerv", _quit)))
+                            menu=pystray.Menu(
+                                pystray.MenuItem("Emergency stop current task", _stop_task),
+                                pystray.MenuItem("Show / Hide HUD", lambda i, it: hud.focus_input()),
+                                pystray.MenuItem("Quit Nerv", _quit)))
         threading.Thread(target=tray.run, daemon=True).start()
     except Exception:
         pass  # tray is optional
@@ -61,7 +157,7 @@ def main():
     try:
         while True: time.sleep(1)
     except KeyboardInterrupt:
-        print("\n[Nerv] Bye."); listener.stop(); speaker.stop()
+        print("\n[Nerv] Bye."); listener.stop(); speaker.stop(); stream.stop()
 
 if __name__ == "__main__":
     main()

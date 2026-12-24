@@ -18,26 +18,84 @@ def _num_words(s: str) -> str:
              .replace(" to the power of ", " ** ").replace(" percent of ", " * ").replace("percent", "/100*"))
 
 def _extract(pattern, text):
-    m = re.search(pattern, text); return m.group(1).strip() if m else None
+    m = re.search(pattern, text)
+    if not m: return None
+    for g in m.groups():
+        if g is not None: return g.strip()
+    return m.group(0).strip()
 
 class Router:
-    def __init__(self, speaker, settings, hud=None):
+    def __init__(self, speaker, settings, hud=None, brain=None, agent=None,
+                 interpreter=None, overlay=None, stream=None):
         self.sp = speaker; self.s = settings; self.hud = hud
+        self.brain = brain; self.agent = agent
+        self.interpreter = interpreter; self.overlay = overlay; self.stream = stream
         self.custom = load_custom_commands()
         self.last = ""
+        self.typing_mode = False   # seamless talk <-> type switching (Ctrl+D)
 
     def say(self, t): 
         if self.s.speak_responses: self.sp.say(t)
         if self.hud: self.hud.log(f"Nerv: {t}")
 
-    def handle(self, raw: str) -> tuple[str, bool]:
+    # ---------- early action execution (fires while you're still speaking) ----------
+    EARLY_CMDS = ("open ", "launch ", "volume up", "volume down", "mute", "scroll up", "scroll down",
+                  "press enter", "click", "show desktop", "minimize", "maximize", "play", "pause")
+
+    def handle_early(self, partial: str) -> bool:
+        """Called on partial transcripts. Executes obvious commands immediately (Skydive-style
+        early action execution). Returns True if an early action was fired."""
+        if self.agent and self.agent.is_running(): return False   # don't interfere mid-task
+        t = (partial or "").strip().lower()
+        if len(t) < 6: return False
+        for w in sorted(self.s.wake_words, key=len, reverse=True):
+            if t.startswith(w): t = t[len(w):].strip(" ,"); break
+        if not t: return False
+        for c in self.EARLY_CMDS:
+            if t == c.strip() or t.startswith(c):
+                # only fire when the partial looks complete (ends on a stable word)
+                return self.handle((partial or ""), early=True)[1]
+        return False
+
+    def handle(self, raw: str, early: bool = False) -> tuple[str, bool]:
         text = raw.strip().lower()
         if not text: return "", False
         self.last = text
         if self.hud: self.hud.log(f"You: {raw}")
 
+        # ---- agent running: seamless mid-task steering (no wake word needed) ----
+        if self.agent and self.agent.is_running() and not early:
+            t0 = text
+            for w in sorted(self.s.wake_words, key=len, reverse=True):
+                if t0.startswith(w): t0 = t0[len(w):].strip(" ,"); break
+            if t0 in ("stop", "stop it", "stop nerv", "emergency stop", "abort", "cancel task", "stop task"):
+                self.agent.emergency_stop(); return "stopped", True
+            if self.agent.waiting_confirm and t0 in ("yes", "yeah", "yep", "confirm", "go ahead", "do it", "continue"):
+                self.agent.confirm(True); self.say("Continuing."); return "yes", True
+            if self.agent.waiting_confirm and t0 in ("no", "nope", "don't", "cancel", "stop"):
+                self.agent.confirm(False); return "no", True
+            if t0 in ("do it for me", "you do it", "take over", "do it yourself"):
+                task = self.agent.task_text
+                self.agent.emergency_stop(quiet=True)
+                self.agent.start_task(task); return "takeover", True
+            self.agent.steer(t0)   # anything else = live correction / new goal
+            return "steering", True
+        # pending confirmation even if loop momentarily between steps
+        if self.agent and self.agent.waiting_confirm and text in ("yes", "no", "cancel"):
+            self.agent.confirm(text == "yes"); return text, True
+
+        # ---- live interpretation: translate everything you say ----
+        if self.interpreter and self.interpreter.active and not early:
+            t0 = text
+            for w in sorted(self.s.wake_words, key=len, reverse=True):
+                if t0.startswith(w): t0 = t0[len(w):].strip(" ,"); break
+            if t0 in ("stop interpreting", "stop interpretation", "interpret off", "translate off"):
+                self.interpreter.stop(); return "interpret off", True
+            self.interpreter.handle_transcript(raw)
+            return "interpreted", True
+
         # wake-word gating (macOS: "Hey Siri" / Voice Control wake)
-        if self.s.wake_word_enabled:
+        if self.s.wake_word_enabled and not self.typing_mode and not early:
             stripped = text
             for w in sorted(self.s.wake_words, key=len, reverse=True):
                 if stripped.startswith(w):
@@ -52,6 +110,17 @@ class Router:
                     return "", False
             text = stripped
             if not text: self.say("Yes? I'm listening."); return "Yes?", True
+        else:
+            for w in sorted(self.s.wake_words, key=len, reverse=True):
+                if text.startswith(w):
+                    text = text[len(w):].strip(" ,"); break
+
+        # custom voice triggers ("when I say good morning, open chrome")
+        from . import triggers as _tr
+        trig = _tr.match_voice_trigger(self.s, text)
+        if trig:
+            reply, handled = self.handle(trig, early=True)
+            self.say(f"Running your trigger: {text}."); return text, True
 
         # custom commands first
         if text in self.custom:
@@ -68,6 +137,10 @@ class Router:
         if m:
             cand = difflib.get_close_matches(m.group(1), list(APPS.keys()), n=1, cutoff=0.6)
             if cand: actions.open_app(cand[0]); self.say(f"Opening {cand[0]}."); return cand[0], True
+        # anything else -> hand to the computer-use agent (offline LLM) if present
+        if self.agent and not early:
+            self.agent.start_task(text)
+            return "agent", True
         self.say("Sorry, I didn't understand that command. Say 'help' for what I can do.")
         return "unknown", False
 
@@ -244,6 +317,136 @@ class Router:
         m = _extract(r"go to (.+)", t)
         if m: A.open_url(m); return m, True
 
+        # ================= Skydive-style computer use (offline GPU brain) =================
+        # --- emergency stop (voice equivalent of Esc×2 / Stop button) ---
+        if t in ("stop", "emergency stop", "stop it", "abort", "stop everything", "halt"):
+            if self.agent: self.agent.emergency_stop()
+            if self.overlay: self.overlay.clear()
+            self.say("Stopped."); return "stop", True
+        # --- brain / GPU status & zero-retention info (must come before 'do <task>') ---
+        if t in ("brain status", "ai status", "gpu status", "model status", "what model are you using"):
+            msg = self.brain.describe_status() if self.brain else "Brain not configured — rule-based commands only."
+            self.say(msg); return msg, True
+        if t in ("privacy status", "media retention", "do you record me", "are you recording",
+                 "do you record my screen", "are you recording me"):
+            msg = ("I never record or store your screen or audio — everything stays in memory only "
+                   "and is discarded instantly. Only short text action summaries go to the local log.")
+            self.say(msg); return msg, True
+        # --- full computer-use task: "do <anything>" / "computer use <task>" ---
+        m = _extract(r"(?:do|perform|complete) (?!you |i )(?:the following task:? )?(.+)", t) or \
+            _extract(r"(?:computer use|agent|take control and) (.+)", t)
+        if m and self.agent:
+            self.agent.start_task(m); return f"task: {m}", True
+        # --- "Show Me" interactive coaching ---
+        m = _extract(r"(?:show me how to|show me to|guide me(?: to)?|coach me(?: to)?|teach me(?: to)?) (.+)", t)
+        if m and self.agent:
+            self.agent.start_task(m, coach=True); return f"coach: {m}", True
+        # --- live screen perception ---
+        if t in ("what's on my screen", "what is on my screen", "describe screen", "describe my screen",
+                 "what do you see", "look at my screen", "read my screen"):
+            from . import vision
+            msg = vision.describe_screen(self.stream, self.brain)
+            self.say(msg); return msg, True
+        m = _extract(r"(?:click|tap|press) (?:on )?(?:the )?[\"']?(.+?)[\"']? (?:button|link|option|tab|menu)?$", t)
+        if m and self.stream and len(m) > 1 and not re.match(r"^\d+$", m):
+            from . import vision
+            found = vision.find_text(self.stream, m)
+            if found:
+                x, y = found["center"]
+                if self.overlay: self.overlay.circle(x, y, r=22, text=found["text"], ms=1500)
+                A.click(x, y); self.say(f"Clicked {found['text']}."); return found["text"], True
+            self.say(f"I couldn't find '{m}' on screen."); return "not found", True
+        # --- real-time language interpretation ---
+        m = _extract(r"^(?:interpret|interpretation mode|translation mode|translate everything)(?: to| into| in)? (.+)$", t)
+        if m:
+            if self.interpreter is None:
+                from .translate import Interpreter
+                self.interpreter = Interpreter(self.s, brain=self.brain, speaker=self.sp, hud=self.hud)
+            lang = m.replace("language", "").strip()
+            if lang and lang not in ("off", "mode"):
+                self.interpreter.start(lang); return f"interpret {lang}", True
+        if t in ("stop interpreting", "stop interpretation", "interpret off"):
+            if self.interpreter: self.interpreter.stop()
+            return "interpret off", True
+        m = re.match(r"translate (.+) (?:to|into|in) ([a-z]+(?: [a-z]+)?)$", t)
+        if m:
+            from .translate import Interpreter
+            inst = self.interpreter or Interpreter(self.s, brain=self.brain)
+            out = inst.translate(m.group(1), m.group(2))
+            if out:
+                if self.hud: self.hud.log(f"🌍 {m.group(2)}: {out}")
+                A.type_fast(out, 0.005)
+                self.say(f"{out}"); return out, True
+            self.say("Translation isn't available yet — run setup_brain.bat for the free offline model, or pip install argostranslate.")
+            return "no translator", False
+        # --- speed tiers (Deliberate / Balanced / Fast) + model speed ---
+        m = _extract(r"(?:set |change )?(?:cursor |mouse |your )?speed(?: to)? (deliberate|balanced|fast|fastest|slow|normal)", t) or \
+            _extract(r"be (more )?(deliberate|balanced|fast|fastest|slow)", t)
+        if m:
+            m = m if isinstance(m, str) else t
+            mode = next((w for w in ("deliberate", "balanced", "fastest", "fast") if w in t), None)
+            if "slow" in t: mode = "deliberate"
+            if "normal" in t: mode = "balanced"
+            if mode:
+                self.s.speed_mode = mode; self.s.model_speed = "fastest" if mode == "fastest" else "default"
+                try: self.s.save()
+                except Exception: pass
+                self.say(f"Speed set to {mode}."); return mode, True
+        # --- overlay appearance (customizable annotations) ---
+        m = _extract(r"(?:set |change )?overlay (text )?colou?r(?: to)? ([a-z#]+)", t)
+        if m:
+            parts = re.findall(r"[a-z#]+", m)
+            color = parts[-1] if parts else ""
+            name_map = {"red": "#ef4444", "blue": "#3b82f6", "green": "#22c55e", "yellow": "#facc15",
+                        "white": "#ffffff", "black": "#000000", "purple": "#a855f7", "orange": "#f97316",
+                        "pink": "#ec4899", "cyan": "#22d3ee", "grey": "#9ca3af", "gray": "#9ca3af"}
+            color = name_map.get(color, color)
+            if "background" in t or " bg" in t:
+                self.s.overlay_bg_color = color
+            elif "accent" in t:
+                self.s.overlay_accent_color = color
+            else:
+                self.s.overlay_text_color = color
+            if self.overlay: self.overlay.set_colors(self.s.overlay_text_color, self.s.overlay_bg_color, self.s.overlay_accent_color)
+            try: self.s.save()
+            except Exception: pass
+            self.say("Overlay colour updated."); return color, True
+        if t in ("clear annotations", "clear overlay", "clear drawings"):
+            if self.overlay: self.overlay.clear()
+            return "cleared", True
+        # --- custom voice & gesture triggers ---
+        m = re.match(r"when i say (.+?)[, ]+(?:do|run|open|say) (.+)$", t)
+        if m:
+            from . import triggers
+            triggers.add_voice_trigger(self.s, m.group(1), m.group(2))
+            self.say(f"Done. When you say '{m.group(1)}', I'll do '{m.group(2)}'."); return "trigger added", True
+        if t in ("enable snap trigger", "snap trigger on", "turn on snap trigger"):
+            self.s.snap_trigger_enabled = True
+            try: self.s.save()
+            except Exception: pass
+            self.say("Snap trigger on — snap your fingers and I'll wake up."); return "snap on", True
+        if t in ("disable snap trigger", "snap trigger off", "turn off snap trigger"):
+            self.s.snap_trigger_enabled = False
+            try: self.s.save()
+            except Exception: pass
+            self.say("Snap trigger off."); return "snap off", True
+        # --- talk <-> type seamless switching ---
+        if t in ("switch to typing", "typing mode", "type mode"):
+            self.typing_mode = True
+            if self.hud: self.hud.focus_input()
+            self.say("Typing mode — type your command."); return "typing", True
+        if t in ("switch to voice", "voice mode", "talk mode", "listening mode"):
+            self.typing_mode = False
+            self.say("Voice mode — I'm listening."); return "voice", True
+        # --- brain-powered free-form Q&A / anything else ---
+        if t.startswith(("ask ", "question ")):
+            q = t.split(" ", 1)[1]
+            if self.brain and self.brain.available:
+                ans = self.brain.ask(q, system="You are Nerv, a concise helpful offline assistant. Answer in 1-3 sentences.")
+                if ans: self.say(ans); return ans, True
+            self.say("The offline AI model isn't installed yet — run setup_brain.bat once, it's free.")
+            return "no brain", False
+
         return None
 
     @staticmethod
@@ -257,12 +460,13 @@ class Router:
 from pathlib import Path  # noqa: E402  (used in note handler)
 
 HELP_TEXT = """I can do all of this by voice:
-Apps: open/close Notepad, Chrome, Calculator, Settings, Spotify, VS Code and 40+ more.
+Apps: open/close Notepad, Chrome, Calculator, Settings, Spotify, VS Code and 45+ more.
 Windows: minimize, maximize, snap left/right, switch window, show desktop, new desktop.
 System: volume up/down/mute, brightness, Wi-Fi on/off, Bluetooth, dark mode, lock, sleep, shutdown, restart, screenshot.
-Mouse & keyboard: show numbers (grid), click a number, scroll up/down, press Enter, type dictation, copy/paste/cut, undo/redo.
-Media: play, pause, next, previous.
-Files: create folder/file, search files, delete, list files, take a note.
+Mouse & keyboard: show numbers (grid), click a number, click on Send, scroll up/down, press Enter, type dictation, copy/paste/cut, undo/redo.
+Media: play, pause, next, previous. Files: create folder/file, search files, delete, list files, take a note.
 Web: open website, search Google/YouTube, weather in any city.
 Siri-style: what time is it, what's the date, set a timer for 5 minutes, remind me to..., calculate 12 plus 8.
+AI computer use (offline, on your GPU): do <any task> — I see your screen and operate the PC for you. What's on my screen. Show me how to <task> — I coach you with on-screen highlights. Say stop or press Esc twice to halt instantly. Speak while I work to steer me.
+Extras: interpret to Spanish, set speed to fast, overlay colour blue, when I say good morning open Chrome, enable snap trigger, brain status.
 Start by saying: Hey Nerv, open Notepad."""

@@ -50,6 +50,9 @@ class Settings:
     push_to_talk_key: str = "ctrl+alt+n"   # hold / toggle
     toggle_listening_key: str = "ctrl+alt+m"
     grid_key: str = "ctrl+alt+g"
+    # --- Skydive-style shortcuts (global, work from any app) ---
+    launch_key: str = "ctrl+space"         # summon Nerv from inside any app (customizable)
+    mode_switch_key: str = "ctrl+d"        # seamless talk <-> type switching
     stt_engine: str = "vosk"               # vosk (offline) | speech_recognition (free, no key) | auto
     vosk_model_path: str = str(VOSK_MODEL_DIR)
     sample_rate: int = 16000
@@ -58,12 +61,41 @@ class Settings:
     speak_responses: bool = True
     hud_always_on_top: bool = True
     hud_opacity: float = 0.92
+    hud_compact: bool = True               # compact floating panel (drag to any top corner)
     start_minimized_to_tray: bool = False
     run_at_startup: bool = False
     admin_mode: bool = True                # auto-elevate helpers where possible
     weather_city: str = ""                 # "" = auto via wttr.in (free, no key)
     notes_file: str = str(Path.home() / "Documents" / "Nerv Notes.txt")
     log_file: str = str(ROOT / "nerv.log")
+    # --- offline GPU brain (free local LLM, powers computer-use agent) ---
+    brain_backend: str = "auto"            # auto | ollama | llama_cpp | none   (all free, all offline)
+    ollama_host: str = "http://127.0.0.1:11434"
+    llm_model: str = ""                    # "" = auto-pick best FREE model for your GPU VRAM
+    vision_model: str = ""                 # "" = auto-pick free vision model (moondream/qwen2.5vl/llava)
+    gpu_auto: bool = True                  # detect NVIDIA/AMD/Apple GPU, pick model size by VRAM
+    model_speed: str = "default"           # default | fastest  (fastest = smaller model, more clicks/min)
+    # --- computer-use agent (Skydive core) ---
+    agent_max_steps: int = 25              # safety cap per task
+    human_yield: bool = True               # pause the instant YOU move mouse / type
+    yield_resume_seconds: float = 2.0      # resume after you stop touching the mouse/keyboard
+    esc_double_stop: bool = True           # Esc twice within 1s = instant emergency stop
+    confirm_sensitive: bool = True         # ask before send/delete/pay/shutdown...
+    # --- speed tiers: deliberate | balanced | fast ---
+    speed_mode: str = "balanced"
+    # --- overlays & annotations (customizable appearance) ---
+    overlay_text_color: str = "#ffffff"
+    overlay_bg_color: str = "#1d4ed8"
+    overlay_accent_color: str = "#facc15"
+    # --- live perception ---
+    screen_stream_fps: float = 8.0         # continuous live screen feed (RAM only, never saved)
+    retain_media: bool = False             # ZERO retention by default: no screen video / audio stored
+    # --- triggers & interpretation ---
+    snap_trigger_enabled: bool = False     # finger-snap on mic triggers Nerv (voice/gesture cue)
+    snap_action: str = "listen"            # listen | toggle_listening | custom phrase
+    camera_gestures: bool = False          # optional webcam look left/right gestures (needs opencv)
+    voice_triggers: dict = field(default_factory=dict)   # {"good morning": "open chrome"} custom cues
+    interpret_target: str = ""             # live translation target language ("" = off)
 
     @classmethod
     def load(cls) -> "Settings":
