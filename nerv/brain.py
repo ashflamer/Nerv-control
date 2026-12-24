@@ -18,7 +18,7 @@ Backends (all free software):
   3) none        — no LLM: rule-based voice commands still work 100%.
 """
 from __future__ import annotations
-import base64, json, re, shutil, subprocess, threading, time, urllib.request
+import base64, json, re, shutil, subprocess, threading, time, urllib.request  # noqa: F401
 from pathlib import Path
 
 # ---- free model catalogue (Ollama library, free open licenses) ----
@@ -246,8 +246,12 @@ class Brain:
             self._try_llama_cpp()
         elif want == "none":
             self.backend = "none"
-        if self.backend == "ollama":
+        # ALWAYS compute which free models fit this hardware (even before Ollama is installed),
+        # so 'brain status' can show what WILL be used and auto_setup knows what to download.
+        try:
             self._pick_models()
+        except Exception as e:
+            print(f"[brain] model pick: {e}")
 
     def _ollama_up(self) -> bool:
         try:

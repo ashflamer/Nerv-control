@@ -68,7 +68,7 @@ class HUD:
         def end_move(e):  # snap to top corners if released near them
             sw2 = root.winfo_screenwidth(); px = root.winfo_x()
             if root.winfo_y() < 60:
-                if px < 120: root.geometry(f"+6+6")
+                if px < 120: root.geometry("+6+6")
                 elif px > sw2 - w - 120: root.geometry(f"+{sw2 - w - 6}+6")
 
         bar = tk.Frame(root, bg="#0b0f1a"); bar.pack(fill="x", padx=10, pady=(6, 0))

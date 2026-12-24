@@ -92,6 +92,7 @@ class TaskAgent:
         self.waiting_confirm = False
         self.task_text = ""
         self.steps_done = 0
+        self._last_agent_input = 0.0   # our own synthetic clicks/keys — NOT the human!
 
     # ---------- control API ----------
     def is_running(self) -> bool: return self.running
@@ -135,9 +136,11 @@ class TaskAgent:
         if self.hud: self.hud.set_status(t)
 
     def _check_human_yield(self) -> bool:
-        """Automatic human yield: pause the instant the USER moves the mouse or types."""
+        """Automatic human yield: pause the instant the USER moves the mouse or types.
+        (Our OWN synthetic clicks/keys are ignored — otherwise Nerv would yield to itself.)"""
         if not getattr(self.s, "human_yield", True): return False
-        if last_user_input_age() < 0.25:
+        our_input = (time.time() - self._last_agent_input) < 1.2
+        if last_user_input_age() < 0.25 and not our_input:
             if not self._paused.is_set():
                 self._paused.set()
                 self._status("⏸ Paused — you have control")
@@ -252,6 +255,7 @@ class TaskAgent:
         self._say("I've reached my step limit and stopped safely.")
 
     def _execute(self, plan: dict, move_s: float, type_i: float):
+        self._last_agent_input = time.time()   # mark: upcoming input is OURS, not the human's
         act = plan.get("action", "")
         x, y = plan.get("x"), plan.get("y")
         if act in ("click", "double_click", "right_click"):

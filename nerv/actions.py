@@ -2,7 +2,7 @@
 All functions are safe no-ops on non-Windows (so tests / CI pass on Linux).
 """
 from __future__ import annotations
-import os, subprocess, sys, time, webbrowser, shutil, ctypes
+import subprocess, sys, time, webbrowser, shutil
 from pathlib import Path
 from .config import APPS, is_windows
 
@@ -107,8 +107,7 @@ def set_brightness(level: int):
     _ps(f"(Get-WmiObject -Namespace root/wmi -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{max(0,min(100,level))})")
 
 def toggle_wifi(on: bool):
-    _ps(f"netsh wlan {'connect' if on else 'disconnect'} name=\"\" 2>$null; netsh interface set interface name=\"Wi-Fi\" {'enable' if on else 'disable'} 2>$null; netsh wlan show interfaces | Out-Null")
-    # simpler reliable toggle via Settings URI + netsh
+    if not is_windows(): print(f"[dry-run wifi {'on' if on else 'off'}]"); return
     if not on: _ps("netsh wlan disconnect; netsh interface set interface name=\"Wi-Fi\" disable")
     else: _ps("netsh interface set interface name=\"Wi-Fi\" enable; netsh wlan connect name=\"\" 2>$null")
 
@@ -132,7 +131,10 @@ def power(action: str):
     a = action.lower()
     if a in ("shutdown", "shut down", "turn off"): _run(["shutdown", "/s", "/t", "5"])
     elif a in ("restart", "reboot"): _run(["shutdown", "/r", "/t", "5"])
-    elif a in ("sleep", "hibernate"): _run(["shutdown", "/h"])
+    elif a == "sleep":
+        # real sleep (S3) — 'shutdown /h' was HIBERNATE, which is often disabled on laptops
+        _run(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+    elif a == "hibernate": _run(["shutdown", "/h"])
     elif a in ("lock",): _key("win", "l")
     elif a in ("log off", "logout", "sign out"): _run(["shutdown", "/l"])
 
@@ -214,7 +216,9 @@ def move_mouse(x=None, y=None, dx=0, dy=0):
 def drag(x1, y1, x2, y2):
     if not is_windows(): print(f"[dry-run drag {x1},{y1}->{x2},{y2}]"); return
     try:
-        import pyautogui; pyautogui.dragTo(x2, y2, duration=0.5, button="left")
+        import pyautogui
+        pyautogui.moveTo(x1, y1, duration=0.2)          # start point FIRST (was missing — drag began from wherever the mouse was)
+        pyautogui.dragTo(x2, y2, duration=0.5, button="left")
     except Exception: pass
 
 # ---------- Files (macOS: Finder parity) ----------
