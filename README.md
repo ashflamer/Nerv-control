@@ -80,7 +80,9 @@ python main.py
 | **System** | `volume up/down/mute`, `set brightness to 80`, `turn wifi off`, `bluetooth on`, `dark mode` |
 | **Power** | `lock`, `sleep`, `shutdown`, `restart`, `cancel shutdown` |
 | **Media & calls** | `play`, `pause`, `next song`, `play rathinamo`, `play believer on youtube`, `video call mom`, `call dad on whatsapp` |
-| **Multi-step ("and")** | `open spotify and play rathinamo` · `open whatsapp and video call mom` · `open notepad and type hello` — both halves run in order |
+| **Multi-step ("and/then")** | ANY action combo: `open spotify and play rathinamo` · `open whatsapp and video call mom` · `open youtube and search lofi` (searches ON youtube) · `open chrome and search best laptops` · `turn on wifi and open chrome` · `open notepad and type hello` · 3-step chains — context-aware, runs in order |
+| **Natural language** | `can you please open notepad` · `could you tell me the weather in chennai` · `i want you to open spotify and play rathinamo` — politeness/filler understood, `turn on wifi` = `turn wifi on` |
+| **Messaging** | `text mom saying i will be late` — WhatsApp: opens the chat, types, sends |
 | **Research in a browser** | `show me the research papers for app development in chrome` (opens Google Scholar in Chrome and shows results) · `search dogs in firefox` |
 | **Files** | `create folder called Projects`, `search for report`, `list files`, `delete …` |
 | **Web** | `open youtube.com`, `search google for cats`, `weather in London` (free, no key) |
@@ -194,7 +196,7 @@ Camera/Screen ──► ScreenStream (live feed, RAM only) ──┐
 pip install pytest
 python -m pytest tests/ -v
 ```
-43 tests, OS-independent (dry-run on non-Windows): wake-word gating, apps, calculator, dictation, grid, timers, early execution, hardware-aware model choice (GPU+RAM), context manager bounded memory, RAM guard stages, fallback ladders, speaker/agent/brain survival under failure, compound multi-step commands, song play, WhatsApp calls, browser-specific research search, agent safety (stop/steer/confirm/sensitive detection), interpretation, triggers, speed tiers, overlay colors, privacy.
+51 tests, OS-independent (dry-run on non-Windows): wake-word gating, apps, calculator, dictation, grid, timers, early execution, hardware-aware model choice (GPU+RAM), context manager bounded memory, RAM guard stages, fallback ladders, speaker/agent/brain survival under failure, compound multi-step commands, song play, WhatsApp calls, browser-specific research search, agent safety (stop/steer/confirm/sensitive detection), interpretation, triggers, speed tiers, overlay colors, privacy.
 
 ## ⚠️ Notes
 - **Microphone permission**: allow mic access when Windows asks (Settings → Privacy → Microphone).

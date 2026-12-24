@@ -24,6 +24,26 @@ def _extract(pattern, text):
         if g is not None: return g.strip()
     return m.group(0).strip()
 
+POLITE_RE = re.compile(
+    r"^(?:please |can you |could you |would you |will you |will ya |i want you to |i want to |"
+    r"i need you to |i would like you to |go ahead and |just |now |quickly |kindly )+")
+POLITE_END_RE = re.compile(r"(?:,? ?please| for me| right now| now)?$")
+
+COMPOUND_SPLIT_RE = re.compile(r"\s+and then\s+|\s*,?\s+then\s+|\s*,?\s+and\s+")
+ACTION_VERBS = ("open", "launch", "start", "run", "play", "search", "google", "show", "find",
+                "call", "video", "voice", "text", "message", "whatsapp", "type", "write",
+                "dictate", "click", "press", "close", "go", "take", "create", "set", "turn",
+                "minimize", "maximize", "scroll", "lock", "mute", "shutdown", "restart")
+
+def _normalize_natural(t: str) -> str:
+    """Strip politeness & filler: 'could you show me the weather in chennai please' -> 'show me the weather in chennai'."""
+    t = POLITE_RE.sub("", t).strip()
+    t = re.sub(r"^(?:hey )?(?:nerv|computer|assistant)[, ]*", "", t).strip()
+    t = re.sub(r"^(?:tell me|show me|get me|give me|bring me|let me see) (.+)", r"\1", t)
+    t = re.sub(r"^(?:the |a |an )", "", t)
+    t = POLITE_END_RE.sub("", t).strip()
+    return t
+
 class Router:
     def __init__(self, speaker, settings, hud=None, brain=None, agent=None,
                  interpreter=None, overlay=None, stream=None):
@@ -127,22 +147,52 @@ class Router:
             cmd = self.custom[text]
             actions._run(["cmd", "/c", "start", "", cmd]); self.say(f"Running {text}."); return text, True
 
-        # ---- compound commands: "open spotify and play rathinamo", "open whatsapp and video call mom" ----
-        m = re.match(r"^((?:open|launch|start|run)\b.+?)\s+and\s+(.+)$", text)
-        if m and not any(k in m.group(1) for k in ("control", "ctrl", "alt", "shift", "windows", "win ")):
-            first, second = m.group(1).strip(), m.group(2).strip()
-            self.say(f"On it — {first}, then {second}.")
-            def _seq():
-                try:
-                    self.handle(first, early=True)
-                    time.sleep(2.5)               # let the app open first
-                    self.handle(second, early=True)
-                except Exception as e:
-                    print(f"[router] compound: {e}")
-            threading.Thread(target=_seq, daemon=True).start()
-            return "compound", True
+        # ---- GENERAL compound commands: "<do this> and <do that>" / "... then ..." ----
+        # works for ANY action verbs: open spotify and play rathinamo, open youtube and search lofi,
+        # turn on wifi and open chrome, open notepad and type hello, open chrome and search laptops...
+        parts = [p.strip() for p in COMPOUND_SPLIT_RE.split(text) if p.strip()]
+        if len(parts) >= 2 and not re.search(r"\b(control|ctrl|alt|shift|windows|win)\b.*\band\b", text) \
+                and not re.search(r"\d\s+and\s+\d", text):
+            first, second = parts[0], parts[1]
+            first_verb = first.split(" ", 1)[0] if first.split() else ""
+            second_verb = second.split(" ", 1)[0] if second.split() else ""
+            if first_verb in ("open", "launch", "start", "run") or second_verb in ACTION_VERBS:
+                # context carry: "open youtube and search lofi" -> search ON youtube; "open chrome and search x" -> in chrome
+                first_l = first.lower()
+                if second_verb in ("search", "google", "find", "look"):
+                    rest = second.split(" ", 1)[1] if " " in second else ""
+                    if "youtube" in first_l: second = f"search youtube for {rest}"
+                    elif "spotify" in first_l: second = f"play {rest}"
+                    elif any(b in first_l for b in ("chrome", "edge", "firefox", "browser")):
+                        b = next(b for b in ("chrome", "edge", "firefox", "browser") if b in first_l)
+                        second = f"search {rest} in {b}"
+                elif second_verb in ("play",) and "spotify" in first_l:
+                    second = f"play {second.split(' ', 1)[1]} on spotify" if " " in second else second
+                elif second_verb in ("type", "write", "dictate") and first_verb in ("open", "launch", "start"):
+                    pass  # "open notepad and type hello" already works as-is
+                self.say(f"On it — {first}, then {second}.")
+                def _seq(parts=parts, first=first, second=second):
+                    try:
+                        self.handle(first, early=True)
+                        time.sleep(2.5)               # let the app open first
+                        self.handle(second, early=True)
+                        for extra in parts[2:]:      # three-step chains work too
+                            time.sleep(1.0); self.handle(extra, early=True)
+                    except Exception as e:
+                        print(f"[router] compound: {e}")
+                threading.Thread(target=_seq, daemon=True).start()
+                return "compound", True
 
         r = self._route(text)
+        # ---- natural-language cleanup retry: strip "could you / please / tell me / the..." and try again ----
+        if r is None and not early:
+            norm = _normalize_natural(text)
+            if norm and norm != text:
+                r = self._route(norm)
+                if r is not None:
+                    reply, handled = r
+                    if reply: self.say(reply)
+                    return reply, handled
         if r is not None:
             reply, handled = r
             if reply: self.say(reply)
@@ -199,8 +249,9 @@ class Router:
             TIMERS.append(_timer(60, lambda: self.say(f"Reminder: {m}")))
             self.say(f"I'll remind you to {m} in one minute."); return "reminder", True
 
-        # --- dictation / typing (macOS Dictation) ---
-        if t.startswith(("type ", "dictate ", "write ", "say ")):
+        # --- dictation / typing (macOS Dictation) — unless it names a target app ("type hello in notepad") ---
+        if t.startswith(("type ", "dictate ", "write ", "say ")) and not re.search(
+                r" (?:in|into|on) (?:the )?(?:notepad|word|wordpad|sticky notes?)(?: app)?$", t):
             txt = t.split(" ", 1)[1]; A.speak_text(txt); self.say(f"Typed {txt}."); return txt, True
         if t in ("press enter", "press return"): A.press_key("enter"); return "enter", True
         m = _extract(r"press (.+)", t)
@@ -268,10 +319,10 @@ class Router:
         if m: A.set_brightness(int(m)); self.say(f"Brightness {m} percent."); return m, True
         if t in ("brightness up",): A.set_brightness(80); return "brightness up", True
         if t in ("brightness down",): A.set_brightness(40); return "brightness down", True
-        if t in ("turn wifi on", "wifi on", "enable wifi"): A.toggle_wifi(True); self.say("Wi-Fi on."); return "wifi on", True
-        if t in ("turn wifi off", "wifi off", "disable wifi"): A.toggle_wifi(False); self.say("Wi-Fi off."); return "wifi off", True
-        if t in ("turn bluetooth on", "bluetooth on"): A.toggle_bluetooth(True); return "bt on", True
-        if t in ("turn bluetooth off", "bluetooth off"): A.toggle_bluetooth(False); return "bt off", True
+        if t in ("turn wifi on", "turn on wifi", "wifi on", "enable wifi", "switch on wifi", "wifi enable"): A.toggle_wifi(True); self.say("Wi-Fi on."); return "wifi on", True
+        if t in ("turn wifi off", "turn off wifi", "wifi off", "disable wifi", "switch off wifi", "wifi disable"): A.toggle_wifi(False); self.say("Wi-Fi off."); return "wifi off", True
+        if t in ("turn bluetooth on", "turn on bluetooth", "bluetooth on", "enable bluetooth"): A.toggle_bluetooth(True); return "bt on", True
+        if t in ("turn bluetooth off", "turn off bluetooth", "bluetooth off", "disable bluetooth"): A.toggle_bluetooth(False); return "bt off", True
         if t in ("dark mode", "turn dark mode on", "enable dark mode"): A.toggle_dark_mode(True); self.say("Dark mode on."); return "dark", True
         if t in ("light mode", "turn dark mode off"): A.toggle_dark_mode(False); self.say("Light mode on."); return "light", True
         if t in ("airplane mode", "toggle airplane"): A.toggle_airplane(True); return "airplane", True
@@ -390,6 +441,36 @@ class Router:
                     self.agent.start_task(f"in {app}, play the first search result for {song}")
                 threading.Thread(target=_assist, daemon=True).start()
             return f"play {song}", True
+        # --- WhatsApp messages ("text mom saying i will be late", "message dad that i reached") ---
+        m = re.match(r"^(?:text|message|whatsapp|send (?:a )?(?:whatsapp )?(?:message )?to) (.+?) "
+                     r"(?:saying|that|say) (.+)$", t)
+        if m:
+            contact, msg_txt = m.group(1).strip(), m.group(2).strip()
+            res = A.whatsapp_message(contact, msg_txt)
+            if res == "sent":
+                self.say(f"Sent '{msg_txt}' to {contact} on WhatsApp.")
+            elif res == "typed":
+                self.say(f"I typed the message in {contact}'s chat — press enter to send, or say 'press enter'.")
+            else:
+                self.say(f"I couldn't reach {contact} on WhatsApp right now.")
+            return f"message {contact}", True
+        # --- "type/write X in notepad" (open the app AND type, in one sentence) ---
+        m = re.match(r"^(?:type|write|dictate) (.+?) (?:in|into|on) (notepad|word|wordpad|sticky notes|"
+                     r"stickynotes|sticky notes app|the notepad|notepad app)$", t)
+        if m:
+            txt, app = m.group(1).strip(), m.group(2).strip().replace("the ", "").replace(" app", "")
+            def _open_and_type(app=app, txt=txt):
+                A.open_app("notepad" if "notepad" in app else app)
+                import time as _t; _t.sleep(2.0)
+                A.type_fast(txt, 0.01)
+            threading.Thread(target=_open_and_type, daemon=True).start()
+            self.say(f"Typing '{txt}' in {app}."); return txt, True
+        # --- bare "search X" / "google X" (web search — 'search for X' still searches your files) ---
+        m = re.match(r"^(?:search|google|look up|lookup) (.+)$", t)
+        if m and not t.startswith(("search for", "search my", "search files", "search file")):
+            q = m.group(1).strip()
+            A.web_search(q, "youtube" if "youtube" in t else "google")
+            self.say(f"Searching for {q}."); return q, True
         # --- calls via WhatsApp ("video call mom", "call dad on whatsapp") ---
         m = re.match(r"^(video call|voice call|call|ring) (.+?)(?: on whatsapp)?$", t)
         if m and len(m.group(2).strip()) > 1:

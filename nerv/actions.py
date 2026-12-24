@@ -313,6 +313,26 @@ def whatsapp_call(contact: str, video: bool = True) -> str:
         print(f"[action] whatsapp_call: {e}")
         return ""
 
+def whatsapp_message(contact: str, message: str) -> str:
+    """'text mom saying i will be late' -> WhatsApp: open the chat, type the message, send it.
+    Returns 'sent' | 'typed' | '' (best-effort UI automation, agent can finish if it can't see)."""
+    c, m = contact.strip(), message.strip()
+    if not is_windows():
+        print(f"[dry-run whatsapp_message] to {c!r}: {m!r}"); return "typed"
+    try:
+        _run(["cmd", "/c", "start", "", "whatsapp.exe"])
+        time.sleep(2.5)
+        import pyautogui
+        pyautogui.hotkey("ctrl", "f"); time.sleep(0.6)
+        pyautogui.write(c, interval=0.03); time.sleep(1.8)
+        pyautogui.press("enter"); time.sleep(1.5)   # open the chat
+        pyautogui.write(m, interval=0.02); time.sleep(0.5)
+        pyautogui.press("enter")                    # send
+        return "sent"
+    except Exception as e:
+        print(f"[action] whatsapp_message: {e}")
+        return ""
+
 def open_url(url: str):
     if not url.startswith("http"): url = "https://" + url
     if is_windows(): _run(["cmd", "/c", "start", "", url])
