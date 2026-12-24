@@ -16,9 +16,12 @@ Say **"Hey Nerv, open Chrome"** and your whole laptop obeys — or say **"Hey Ne
 
 **Unlock the AI computer use (free offline model on your GPU):**
 ```bat
-setup_brain.bat        (or: python download_model.py --brain)
+You don't have to do anything. On first run, Nerv installs its own free AI by itself:
+it detects your GPU **and** system RAM, installs Ollama if needed, downloads the
+model that fits YOUR hardware, and tells you by voice when it's ready.
+(Watch it happen in a terminal any time: setup_brain.bat  — or say "Hey Nerv, set up your brain")
 ```
-One-time download of a **free** open model that fits *your* GPU (auto-detected). After that it's **100% offline forever**. Works on NVIDIA, AMD, or even CPU-only.
+One-time download of a **free** open model sized to your hardware. After that it's **100% offline forever**. Works on NVIDIA, AMD, or even CPU-only. If the download can't finish (no internet yet), Nerv keeps working by voice and **retries by itself on every start** until it succeeds.
 
 **Manual setup:**
 ```bat
@@ -102,23 +105,45 @@ Or by voice: `when I say good morning, open chrome` — saved automatically.
 
 ---
 
-## 🧠 Your free offline GPU brain
+## 🧠 Your free offline GPU brain — installs & runs itself
 
-Nerv's AI brain is **free open-source software** running **on your GPU**:
+Nerv's AI brain is **free open-source software** running **on your GPU**. It chooses the model from **both your GPU VRAM and your system RAM**, so it always fits and never chokes the machine:
 
-| Your GPU (VRAM) | Auto-selected text model | Vision model |
-|---|---|---|
-| ≤ 4 GB | qwen2.5:3b | moondream |
-| ≤ 8 GB | qwen2.5:7b | moondream |
-| ≤ 16 GB | qwen2.5:14b | qwen2.5vl:7b |
-| ≤ 24 GB | qwen2.5:32b | qwen2.5vl:7b |
-| > 24 GB | qwen3:32b | qwen2.5vl:7b |
-| No GPU | qwen2.5:3b (CPU, still works) | moondream |
+| Your hardware | Auto-selected text model | Vision model | Context window |
+|---|---|---|---|
+| ≤ 4 GB VRAM | qwen2.5:3b | moondream | auto-sized to RAM |
+| ≤ 8 GB VRAM | qwen2.5:7b | qwen2.5vl:3b | auto-sized to RAM |
+| ≤ 16 GB VRAM | qwen2.5:14b | qwen2.5vl:7b | auto-sized to RAM |
+| ≤ 24 GB VRAM | qwen2.5:32b | qwen2.5vl:7b | auto-sized to RAM |
+| > 24 GB VRAM | qwen3:32b | qwen2.5vl:7b | auto-sized to RAM |
+| No GPU, lots of RAM | qwen2.5:7b (runs on CPU) | moondream | auto-sized to RAM |
+| No GPU, little RAM | qwen2.5:1.5b (runs on CPU) | moondream | auto-sized to RAM |
 
-- Backends: **Ollama** (free, recommended — auto-installed by `setup_brain.bat`) or **llama.cpp + GGUF** (`brain_backend: "llama_cpp"` + drop a `.gguf` into `models/`).
+- Backends: **Ollama** (free, auto-installed by Nerv itself on first run) or **llama.cpp + GGUF** (`brain_backend: "llama_cpp"` + drop a `.gguf` into `models/`).
 - Model speed tiers: `model_speed: "fastest"` swaps to a smaller, faster model for rapid actions.
 - Cursor/typing tiers: `speed_mode: "deliberate" | "balanced" | "fast"`.
 - **After the one-time download, unplug your internet — everything keeps working.**
+
+## 🛟 Fallback & memory-safety system — it NEVER dies, NEVER fills your RAM
+
+Nerv is built to keep running no matter what. Every layer has a fallback:
+
+**RAM stays flat, forever (long conversations don't fill memory):**
+- **Context manager** — old turns are folded into a tiny rolling summary; only a sliding window of recent turns is ever sent. Hard character budget enforced on *every single request*, sized to your RAM/GPU. Talk for 10 hours — memory usage doesn't grow.
+- **Context window auto-sized** to your hardware (2k–16k tokens), never bigger than your machine can hold.
+- **Idle unload** — the model leaves RAM/VRAM after `model_idle_unload_seconds` (default 5 min) of not being used, and silently reloads on demand.
+
+**RAM guard (watches your memory every 5 seconds):**
+1. RAM climbs → **shrinks the context budget** instantly
+2. Still high → **evicts the model from RAM/VRAM** (frees gigabytes in one second)
+3. Still high → **steps down to a smaller model** automatically, mid-conversation
+4. Extreme case → LLM pauses, **voice commands keep working 100%** — Nerv never dies, and relaxes back automatically when RAM frees up
+
+**Model fallback ladder:** big model fails (missing, out of memory, crash) → smaller → tiny (1.5B) → CPU model → rule-based commands. Every rung keeps Nerv alive and useful. Mid-task AI death? The agent finishes the task the simple way instead of crashing.
+
+**Component watchdogs:** Ollama crashed or hung → **restarted automatically** and the request is retried. Speech engine crashes → **listener supervisor restarts it** (typed commands via Ctrl+D work even if the mic ever fails). Voice engine missing → **PowerShell SAPI fallback** → text-only HUD. Screen stream dies → restarted. Any unexpected error → **global crash guard logs it and keeps running**.
+
+**Setup fallbacks:** no internet on first run → everything rule-based works immediately, AI setup **retries itself with backoff on every start** until it succeeds. Ollama auto-install: winget → official silent installer → clear instructions.
 
 ---
 
@@ -158,7 +183,8 @@ Camera/Screen ──► ScreenStream (live feed, RAM only) ──┐
 | `nerv/actions.py` | Every Windows action: apps, windows, system, files, web, power, speed tiers |
 | `nerv/hud.py` | Compact draggable floating panel + numbered grid + Stop button + type box |
 | `nerv/main.py` | Wiring, global hotkeys, Esc×2, tray, stdin typing |
-| `setup_brain.bat` / `download_model.py --brain` | One-time free offline AI install on your GPU |
+| `setup_brain.bat` / `download_model.py --brain` | Manual trigger for the same self-install Nerv does automatically |
+| `nerv/brain.py` internals | ContextManager (flat-RAM chats), RamGuard (staged relief), fallback ladders, Ollama watchdog |
 | `config.json` | Every setting: hotkeys, models, speeds, colors, safety switches |
 
 ## 🧪 Tests
@@ -166,7 +192,7 @@ Camera/Screen ──► ScreenStream (live feed, RAM only) ──┐
 pip install pytest
 python -m pytest tests/ -v
 ```
-26 tests, OS-independent (dry-run on non-Windows): wake-word gating, apps, calculator, dictation, grid, timers, early execution, brain model tiers, agent safety (stop/steer/confirm/sensitive detection), interpretation, triggers, speed tiers, overlay colors, privacy.
+37 tests, OS-independent (dry-run on non-Windows): wake-word gating, apps, calculator, dictation, grid, timers, early execution, hardware-aware model choice (GPU+RAM), context manager bounded memory, RAM guard stages, fallback ladders, speaker/agent/brain survival under failure, agent safety (stop/steer/confirm/sensitive detection), interpretation, triggers, speed tiers, overlay colors, privacy.
 
 ## ⚠️ Notes
 - **Microphone permission**: allow mic access when Windows asks (Settings → Privacy → Microphone).

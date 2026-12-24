@@ -5,7 +5,7 @@ Speech-to-text — OFFLINE by default.
 Microphone via PyAudio / sounddevice / built-in wave fallback.
 """
 from __future__ import annotations
-import json, queue, threading
+import json, queue, threading, time
 from pathlib import Path
 
 class Listener:
@@ -17,9 +17,11 @@ class Listener:
         self.listening = False
         self._stop = threading.Event()
         self._thread = None
+        self._supervisor = None
         self.engine_name = "none"
         self._early_fired = False            # one early execution per utterance (no double-fire)
         self.on_raw_level = None             # optional extra level consumer (snap detector)
+        self._restarts = 0
 
     # ---------- Vosk path ----------
     def _run_vosk(self):
@@ -31,8 +33,14 @@ class Listener:
             return self._run_sr()
         model_path = Path(self.s.vosk_model_path)
         if not model_path.exists():
-            print(f"[listener] Vosk model not found at {model_path}")
-            print("  Run:  python download_model.py   (one-time, ~40 MB, then fully offline)")
+            print(f"[listener] Vosk model not found at {model_path} — downloading it automatically (one-time, ~40 MB)…")
+            try:
+                from download_model import setup_speech
+                setup_speech()                  # Nerv sets itself up — no manual step
+            except Exception as ex:
+                print(f"[listener] auto-download failed ({ex})")
+        if not model_path.exists():
+            print("  Still missing — using free web fallback for now; will retry offline model next start.")
             return self._run_sr()
         self.engine_name = "vosk (offline)"
         print(f"[listener] Loading Vosk model… {model_path.name}")
@@ -91,7 +99,29 @@ class Listener:
     def start(self):
         if self.listening: return
         self.listening = True; self._stop.clear()
-        self._thread = threading.Thread(target=self._run_vosk, daemon=True); self._thread.start()
+        self._thread = threading.Thread(target=self._safe_run, daemon=True); self._thread.start()
+        # supervisor: if the speech engine EVER crashes, restart it — Nerv never stops listening
+        if self._supervisor is None or not self._supervisor.is_alive():
+            self._supervisor = threading.Thread(target=self._supervise, daemon=True)
+            self._supervisor.start()
+
+    def _safe_run(self):
+        try:
+            self._run_vosk()
+        except Exception as ex:
+            print(f"[listener] engine error ({ex}) — supervisor will restart it.")
+
+    def _supervise(self):
+        while self.listening and not self._stop.is_set():
+            time.sleep(3)
+            if self.listening and (self._thread is None or not self._thread.is_alive()):
+                self._restarts += 1
+                if self._restarts > 20:
+                    print("[listener] too many restarts — pausing voice; typed commands (Ctrl+D) still work.")
+                    return
+                print(f"[listener] engine stopped unexpectedly — restarting (#{self._restarts})…")
+                self._stop.clear()
+                self._thread = threading.Thread(target=self._safe_run, daemon=True); self._thread.start()
 
     def stop(self):
         self.listening = False; self._stop.set()

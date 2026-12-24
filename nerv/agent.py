@@ -192,6 +192,7 @@ class TaskAgent:
         history = [{"role": "system", "content": AGENT_SYSTEM + f" Screen size is {sw}x{sh} pixels."},
                    {"role": "user", "content": f"TASK: {task}"}]
         max_steps = int(getattr(self.s, "agent_max_steps", 25))
+        brain_failures = 0
         for step in range(max_steps):
             if self._stop.is_set(): return
             while self._check_human_yield():
@@ -199,15 +200,32 @@ class TaskAgent:
                 time.sleep(0.15)
             for m in self._drain_steering():
                 history.append({"role": "user", "content": f"STEERING (new instruction from user): {m}"})
-            img = self.stream.latest() if self.stream else None
-            imgs = None
-            if img is not None and getattr(self.brain, "vision_available", False):
-                from .brain import image_to_b64
-                imgs = [image_to_b64(img)]
-            step_prompt = "Here is the current screen." if imgs else \
-                "Screen capture unavailable — rely on the task and steps so far."
-            plan = self.brain.ask_json(step_prompt + f" Step {step+1}/{max_steps}. Next action as JSON.",
-                                      system=history[0]["content"], images_b64=imgs)
+            try:
+                img = self.stream.latest() if self.stream else None
+                imgs = None
+                if img is not None and getattr(self.brain, "vision_available", False):
+                    from .brain import image_to_b64
+                    imgs = [image_to_b64(img)]
+                # RAM stays flat: history is slimmed to the brain's budget on EVERY step
+                from .brain import _fit_to_budget
+                history = _fit_to_budget(history, self.brain.ctx.max_chars if getattr(self.brain, "ctx", None) else 8000)
+                step_prompt = "Here is the current screen." if imgs else \
+                    "Screen capture unavailable — rely on the task and steps so far."
+                plan = self.brain.ask_json(step_prompt + f" Step {step+1}/{max_steps}. Next action as JSON.",
+                                          system=history[0]["content"], images_b64=imgs)
+            except Exception as e:
+                print(f"[agent] brain step failed: {e}")
+                plan = {}
+            if not plan:
+                brain_failures += 1
+                if brain_failures >= 3 or not (self.brain and self.brain.available):
+                    # FALLBACK: the LLM died mid-task -> finish with rule-based mode, never crash
+                    self._say("My AI hit a problem, so I'll finish what I can the simple way.")
+                    self._rule_based_task(task)
+                    return
+                time.sleep(1.0)
+                continue
+            brain_failures = 0
             thought = plan.get("thought", "")
             act = (plan.get("action") or "").lower()
             say = plan.get("say") or ""

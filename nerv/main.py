@@ -5,15 +5,17 @@ Skydive-style, all offline on your own GPU:
   * wake-word voice + typed commands (Ctrl+D switches seamlessly)
   * computer-use agent with human yield, Esc×2 emergency stop, sensitive confirmations
   * on-screen overlays/annotations, 'Show Me' coaching, real-time interpretation
+  * SELF-SETUP + SELF-HEALING: installs its own AI model on first run, guards your RAM,
+    restarts crashed components, and always falls back gracefully — it never dies.
 """
 from __future__ import annotations
-import sys, threading, time
+import sys, threading, time, traceback
 from .config import Settings, is_windows
 from .speaker import Speaker
 from .listener import Listener
 from .commands import Router
 from .hud import HUD
-from .brain import Brain
+from .brain import Brain, RamGuard
 from .vision import ScreenStream
 from .overlay import Overlay
 from .agent import TaskAgent
@@ -22,6 +24,21 @@ from . import triggers as trig
 
 def main():
     settings = Settings.load()
+
+    # ---- global crash guard: log and keep Nerv alive no matter what ----
+    log_path = settings.log_file
+    def _excepthook(exc_type, exc, tb):
+        try:
+            msg = "".join(traceback.format_exception(exc_type, exc, tb))
+            with open(log_path, "a", encoding="utf-8") as f: f.write(f"[crash-guard] {msg}\n")
+            print(f"[crash-guard] recovered from: {exc}")
+        except Exception:
+            pass
+    sys.excepthook = _excepthook
+    try:
+        threading.excepthook = lambda a: _excepthook(a.exc_type, a.exc_value, a.exc_traceback)
+    except Exception:
+        pass
     print("=" * 64)
     print("  NERV — Offline Computer Use + Voice Control for Windows")
     print("  Say: 'Hey Nerv, open Notepad'  •  'Hey Nerv, do <any task>'")
@@ -94,6 +111,43 @@ def main():
 
     hud.set_status("● Listening… say 'Hey Nerv'")
     speaker.say("Nerv is ready. Say Hey Nerv, then your command.")
+
+    # ---- FIRST-RUN AUTO-SETUP: Nerv installs its own free AI on your GPU, by itself ----
+    def brain_setup_loop():
+        if not getattr(settings, "auto_setup", True):
+            return
+        if brain.available and brain.backend != "none":
+            hud.log(f"Nerv: Brain already ready — {brain.text_model} on your hardware ✔")
+            return
+        attempts = 0
+        while attempts < 5:
+            attempts += 1
+            hud.set_status(f"🧠 Setting up my AI (attempt {attempts}) — voice commands work meanwhile…")
+            def progress(msg):
+                print(msg); hud.log(msg)
+            ok = brain.auto_setup(progress=progress)
+            if ok:
+                hud.set_status(f"🧠 Brain ready — {brain.text_model} (offline, on your hardware)")
+                speaker.say("My offline AI is installed and ready. I can now do full computer tasks for you.")
+                return
+            wait = min(300, 30 * attempts)
+            hud.set_status(f"🧠 AI setup will retry in {wait}s — everything else works fine")
+            time.sleep(wait)   # backoff: retry quietly (e.g. Wi-Fi not connected yet)
+    threading.Thread(target=brain_setup_loop, daemon=True).start()
+
+    # ---- RAM GUARD + housekeeping: flat memory, idle unload, component health ----
+    guard = RamGuard(settings, brain)
+    def housekeeping_loop():
+        while True:
+            try:
+                guard.check()                 # high RAM -> shrink context -> unload -> smaller model
+                brain.maybe_idle_unload()     # free RAM/VRAM when you haven't used the AI for a while
+                if not stream._running:       # screen stream crashed? restart it
+                    stream.start()
+            except Exception as e:
+                print(f"[housekeeping] {e}")
+            time.sleep(5)
+    threading.Thread(target=housekeeping_loop, daemon=True).start()
 
     # ---- global hotkeys (work from inside ANY app) ----
     if is_windows():

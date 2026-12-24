@@ -197,3 +197,115 @@ def test_default_settings_skydive_parity():
     assert s.speed_mode == "balanced"       # Deliberate/Balanced/Fast tiers
     assert s.gpu_auto is True               # auto GPU detection for free offline model
     assert s.brain_backend == "auto"        # free offline LLM backend
+
+# ---------------- hardware-aware model choice (GPU VRAM + system RAM) ----------------
+def test_model_choice_for_8gb_gpu_24gb_ram():
+    from nerv.brain import pick_text_model, pick_vision_model, pick_num_ctx
+    # an 8 GB VRAM / 24 GB RAM machine gets the 7B model that fits fully on the GPU
+    assert pick_text_model(8, 24) == "qwen2.5:7b"
+    assert pick_vision_model(8, 24) == "qwen2.5vl:3b"
+    assert pick_num_ctx(8, 24) == 8192
+
+def test_model_choice_cpu_only_uses_ram_budget():
+    from nerv.brain import pick_text_model
+    assert pick_text_model(0, 24) == "qwen2.5:7b"   # no GPU but lots of RAM -> CPU 7B
+    assert pick_text_model(0, 4) == "qwen2.5:1.5b"  # tiny RAM -> tiny model, still runs
+
+def test_model_choice_never_chokes_small_ram():
+    from nerv.brain import pick_text_model
+    # big GPU but tiny system RAM -> capped to small model so the machine never dies
+    assert pick_text_model(16, 6) == "qwen2.5:3b"
+
+# ---------------- context management: RAM stays flat forever ----------------
+def test_context_manager_bounded():
+    from nerv.brain import ContextManager
+    cm = ContextManager(max_chars=4000, keep_recent=4)
+    for i in range(200):   # long and long conversation
+        cm.add("user", f"question number {i} " + "x" * 200)
+        cm.add("assistant", f"answer number {i} " + "y" * 200)
+    assert cm.size() <= cm.max_chars          # memory can NEVER exceed the budget
+    assert cm.summary                          # old turns folded into rolling summary
+    msgs = cm.build("system prompt")
+    assert msgs[0]["role"] == "system"         # system prompt pinned
+    assert len(msgs) <= 2 + 8                  # sliding window, not 400 turns
+
+def test_fit_to_budget():
+    from nerv.brain import _fit_to_budget
+    msgs = [{"role": "system", "content": "s" * 100}] + \
+           [{"role": "user", "content": "u" * 500} for _ in range(50)]
+    out = _fit_to_budget(msgs, 2000)
+    assert sum(len(m["content"]) for m in out) <= 2100   # hard cap enforced
+    assert out[0]["role"] == "system"                   # system pinned
+
+# ---------------- RAM guard stages ----------------
+def test_ram_guard_escalates_and_relieves():
+    from nerv.brain import RamGuard
+    class FakeBrain:
+        def __init__(self): self.calls = []
+        def shrink_context(self): self.calls.append("shrink")
+        def unload_models(self): self.calls.append("unload")
+        def step_down_model(self): self.calls.append("stepdown")
+    fb = FakeBrain()
+    s = Settings(); s.ram_limit_percent = 50
+    g = RamGuard(s, fb); g.limit = 50
+    import nerv.brain as B
+    orig = B.ram_percent_used
+    try:
+        B.ram_percent_used = lambda: 99.0   # simulate RAM pressure
+        import nerv.agent
+        import time as _t
+        g.last_action = 0
+        g.check(); g.last_action = 0; g.check(); g.last_action = 0; g.check()
+        assert fb.calls == ["shrink", "unload", "stepdown"]   # staged relief, never death
+        B.ram_percent_used = lambda: 10.0   # recovered
+        assert g.check() == 0               # relaxes back automatically
+    finally:
+        B.ram_percent_used = orig
+
+# ---------------- fallback ladders ----------------
+def test_fallback_ladder_steps_down():
+    from nerv.brain import fallback_models_for, TEXT_FALLBACK_LADDER
+    below = fallback_models_for("qwen2.5:7b", TEXT_FALLBACK_LADDER)
+    assert "qwen2.5:3b" in below            # 7B fails -> 3B
+    assert below[-1] == "qwen2.5:1.5b"      # ends at tiny model, never empty
+
+def test_brain_chat_never_raises_without_backend():
+    from nerv.brain import Brain
+    s = Settings(); s.brain_backend = "none"
+    b = Brain(s)
+    assert b.chat([{"role": "user", "content": "hi"}]) == ""   # safe, empty, no crash
+    assert b.converse("hello") == ""                           # safe too
+    assert b.ask_json("x") == {}                               # safe too
+
+def test_speaker_survives_without_engine():
+    from nerv.speaker import Speaker
+    sp = Speaker(enabled=True)
+    sp._init_engine()          # on Linux/CI: no pyttsx3, no powershell -> text-only, no crash
+    assert sp.backend in ("pyttsx3 (SAPI offline)", "powershell-sapi (offline fallback)", "text-only")
+
+def test_agent_falls_back_when_brain_dies():
+    from nerv.agent import TaskAgent
+    class DyingBrain:
+        available = False
+        def ask_json(self, *a, **k): raise RuntimeError("brain dead")
+        class ctx: max_chars = 4000
+    s = Settings(); s.human_yield = False
+    sp = FakeSpeaker()
+    ag = TaskAgent(s, brain=DyingBrain(), stream=FakeStream(), speaker=sp)
+    ag._llm_loop("open notepad")     # must NOT raise — falls back to rule-based mode
+    assert any("simple way" in x or "Done" in x or "setup_brain" in x for x in sp.said)
+
+def test_auto_setup_disabled_is_safe():
+    from nerv.brain import Brain
+    s = Settings(); s.brain_backend = "none"
+    b = Brain(s)
+    msgs = []
+    assert b.auto_setup(progress=msgs.append) is False   # graceful, explains itself
+    assert any("disabled" in m for m in msgs)
+
+def test_config_has_memory_safety_defaults():
+    s = Settings()
+    assert s.auto_setup is True              # installs its own AI by itself
+    assert s.ram_limit_percent == 85         # RAM guard threshold
+    assert s.model_idle_unload_seconds == 300  # frees RAM when idle
+    assert s.fallback_enabled is True        # fallback ladders on
