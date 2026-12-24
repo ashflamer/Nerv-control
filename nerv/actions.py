@@ -247,6 +247,92 @@ def list_files(path: str = "") -> list[str]:
     return [x.name for x in p.iterdir()] if p.exists() else []
 
 # ---------- Web (no API key) ----------
+def browser_search(query: str, browser: str = "chrome", scholar: bool = False) -> str:
+    """Open a search IN A SPECIFIC BROWSER and show the results.
+    scholar=True -> Google Scholar (perfect for 'show me the research papers for X').
+    Returns the URL (also used by tests)."""
+    q = query.strip().replace(" ", "+")
+    url = (f"https://scholar.google.com/scholar?q={q}" if scholar
+           else f"https://www.google.com/search?q={q}")
+    b = (browser or "chrome").strip().lower()
+    exe = {"chrome": "chrome.exe", "google chrome": "chrome.exe", "edge": "msedge.exe",
+           "microsoft edge": "msedge.exe", "firefox": "firefox.exe", "browser": "chrome.exe"}.get(b, b)
+    if is_windows(): _run(["cmd", "/c", "start", "", exe, url])
+    else: print(f"[dry-run browser_search] {exe} -> {url}")
+    return url
+
+def play_song(query: str, app: str = "spotify") -> str:
+    """'play rathinamo' -> open Spotify search and start the song. Best-effort keyboard automation."""
+    q = query.strip()
+    a = (app or "spotify").lower()
+    if a in ("youtube", "yt"):
+        qy = q.replace(" ", "+")
+        url = f"https://www.youtube.com/results?search_query={qy}"
+        if is_windows(): _run(["cmd", "/c", "start", "", "chrome.exe", url])
+        else: print(f"[dry-run play_song] youtube -> {url}")
+        return url
+    uri = "spotify:search:" + q.replace(" ", "%20")
+    if not is_windows():
+        print(f"[dry-run play_song] spotify -> {q!r}"); return uri
+    _run(["cmd", "/c", "start", "", uri])
+    time.sleep(3.0)
+    try:  # Spotify desktop: focus search, confirm, play top result (best match)
+        import pyautogui
+        pyautogui.hotkey("ctrl", "k"); time.sleep(0.4)
+        pyautogui.write(q, interval=0.02); time.sleep(1.2)
+        pyautogui.press("enter"); time.sleep(1.5)
+        pyautogui.press("enter")     # play best match
+    except Exception as e:
+        print(f"[action] play_song keys: {e}")
+    return uri
+
+def whatsapp_call(contact: str, video: bool = True) -> str:
+    """'video call mom' -> WhatsApp: open contact chat, then press the video/voice call button.
+    Best-effort UI automation; the AI agent (if installed) can take over when this can't see."""
+    c = contact.strip()
+    if not is_windows():
+        print(f"[dry-run whatsapp_call] {'video' if video else 'voice'} call -> {c!r}"); return c
+    try:
+        _run(["cmd", "/c", "start", "", "whatsapp.exe"])
+        time.sleep(2.5)
+        import pyautogui
+        # search for the contact (WhatsApp Desktop: Ctrl+F focuses search)
+        pyautogui.hotkey("ctrl", "f"); time.sleep(0.6)
+        pyautogui.write(c, interval=0.03); time.sleep(1.8)
+        pyautogui.press("enter"); time.sleep(1.5)   # open the chat
+        # press the call button in the chat header — by on-screen text if OCR is installed
+        try:
+            from . import vision
+            found = vision.find_text(vision.grab_screen(), "Video call" if video else "Voice call")
+            if found:
+                click(*found["center"]); return f"calling {c}"
+        except Exception:
+            pass
+        return f"chat with {c} opened"   # caller can hand over to the AI agent / tell the user
+    except Exception as e:
+        print(f"[action] whatsapp_call: {e}")
+        return ""
+
+def whatsapp_message(contact: str, message: str) -> str:
+    """'text mom saying i will be late' -> WhatsApp: open the chat, type the message, send it.
+    Returns 'sent' | 'typed' | '' (best-effort UI automation, agent can finish if it can't see)."""
+    c, m = contact.strip(), message.strip()
+    if not is_windows():
+        print(f"[dry-run whatsapp_message] to {c!r}: {m!r}"); return "typed"
+    try:
+        _run(["cmd", "/c", "start", "", "whatsapp.exe"])
+        time.sleep(2.5)
+        import pyautogui
+        pyautogui.hotkey("ctrl", "f"); time.sleep(0.6)
+        pyautogui.write(c, interval=0.03); time.sleep(1.8)
+        pyautogui.press("enter"); time.sleep(1.5)   # open the chat
+        pyautogui.write(m, interval=0.02); time.sleep(0.5)
+        pyautogui.press("enter")                    # send
+        return "sent"
+    except Exception as e:
+        print(f"[action] whatsapp_message: {e}")
+        return ""
+
 def open_url(url: str):
     if not url.startswith("http"): url = "https://" + url
     if is_windows(): _run(["cmd", "/c", "start", "", url])

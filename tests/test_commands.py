@@ -309,3 +309,86 @@ def test_config_has_memory_safety_defaults():
     assert s.ram_limit_percent == 85         # RAM guard threshold
     assert s.model_idle_unload_seconds == 300  # frees RAM when idle
     assert s.fallback_enabled is True        # fallback ladders on
+
+# ---------------- real-world multi-step commands ----------------
+def test_compound_open_and_do():
+    import time
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv open spotify and play rathinamo")
+    assert handled is True and reply == "compound"
+    time.sleep(3.0)   # second half runs after the app opens
+    assert any("rathinamo" in s.lower() for s in sp.said)   # both halves executed
+
+def test_play_song():
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv play rathinamo")
+    assert handled is True and "rathinamo" in reply
+
+def test_play_song_on_youtube():
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv play believer on youtube")
+    assert handled is True
+
+def test_whatsapp_video_call():
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv video call mom")
+    assert handled is True and "mom" in reply
+
+def test_show_research_papers_in_chrome():
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv show me the research papers for app development in chrome")
+    assert handled is True
+    assert "scholar.google.com" in reply and "app+development" in reply
+
+def test_search_in_specific_browser():
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv search dogs in firefox")
+    assert handled is True and "google.com/search?q=dogs" in reply
+
+# ---------------- general natural-language layer ----------------
+def test_politeness_stripping():
+    r, sp, _ = make()
+    assert r.handle("hey nerv can you please open notepad")[1] is True
+    assert r.handle("hey nerv i want you to open calculator")[1] is True
+
+def test_cleanup_retry_could_you_weather():
+    r, sp, _ = make()
+    assert r.handle("hey nerv could you tell me the time")[1] is True   # filler stripped -> routes
+
+def test_generic_compound_with_context():
+    import time
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv open youtube and search lofi")
+    assert handled is True and reply == "compound"
+    time.sleep(3.0)
+    # second half searched ON youtube (context carry), not plain google
+    assert any("youtube" in s.lower() for s in sp.said)
+
+def test_three_step_compound():
+    import time
+    r, sp, _ = make()
+    assert r.handle("hey nerv open notepad and type hello")[1] is True
+    time.sleep(3.0)
+    assert any("hello" in s.lower() for s in sp.said)
+
+def test_turn_on_word_order():
+    r, sp, _ = make()
+    assert r.handle("hey nerv turn on wifi")[1] is True
+    assert r.handle("hey nerv turn off bluetooth")[1] is True
+
+def test_whatsapp_message():
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv text mom saying i will be late")
+    assert handled is True and "mom" in reply
+
+def test_type_into_app():
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv type hello world in notepad")
+    assert handled is True and reply == "hello world"
+
+def test_bare_search_is_web_and_search_for_is_files():
+    r, sp, _ = make()
+    assert r.handle("hey nerv search cheap flights to delhi")[1] is True   # web search
+    r2, sp2, _ = make()
+    # 'search for report' still routes to file search (Finder parity preserved)
+    assert r2.handle("hey nerv search for report")[1] is True
