@@ -71,10 +71,16 @@ class Settings:
     # --- offline GPU brain (free local LLM, powers computer-use agent) ---
     brain_backend: str = "auto"            # auto | ollama | llama_cpp | none   (all free, all offline)
     ollama_host: str = "http://127.0.0.1:11434"
-    llm_model: str = ""                    # "" = auto-pick best FREE model for your GPU VRAM
-    vision_model: str = ""                 # "" = auto-pick free vision model (moondream/qwen2.5vl/llava)
-    gpu_auto: bool = True                  # detect NVIDIA/AMD/Apple GPU, pick model size by VRAM
+    llm_model: str = ""                    # "" = auto-pick best FREE model for your GPU VRAM + system RAM
+    vision_model: str = ""                 # "" = auto-pick free vision model sized to your hardware
+    gpu_auto: bool = True                  # detect GPU + RAM, pick model size automatically
     model_speed: str = "default"           # default | fastest  (fastest = smaller model, more clicks/min)
+    auto_setup: bool = True                # Nerv installs Ollama + downloads the right model BY ITSELF on first run
+    # --- memory safety & fallbacks (never dies, never fills RAM) ---
+    max_context_chars: int = 0             # 0 = auto-sized to your RAM/GPU; conversation is auto-slimmed forever
+    ram_limit_percent: int = 85            # RAM guard: above this Nerv shrinks context -> unloads -> smaller model
+    model_idle_unload_seconds: int = 300   # model leaves RAM/VRAM after idle minutes, reloads on demand (0 = never)
+    fallback_enabled: bool = True          # full fallback ladders: big model -> small -> tiny -> CPU -> rule-based
     # --- computer-use agent (Skydive core) ---
     agent_max_steps: int = 25              # safety cap per task
     human_yield: bool = True               # pause the instant YOU move mouse / type

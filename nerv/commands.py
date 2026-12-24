@@ -442,10 +442,23 @@ class Router:
         if t.startswith(("ask ", "question ")):
             q = t.split(" ", 1)[1]
             if self.brain and self.brain.available:
-                ans = self.brain.ask(q, system="You are Nerv, a concise helpful offline assistant. Answer in 1-3 sentences.")
+                # converse(): rolling-summary context — long chats NEVER grow RAM
+                ans = self.brain.converse(q)
                 if ans: self.say(ans); return ans, True
-            self.say("The offline AI model isn't installed yet — run setup_brain.bat once, it's free.")
+            self.say("The offline AI model isn't installed yet — say 'set up your brain' and I'll install it myself, free.")
             return "no brain", False
+        if t in ("set up your brain", "setup your brain", "install your brain", "install brain",
+                 "set up ai", "install ai", "download model", "download your model"):
+            if self.brain:
+                import threading as _th
+                def _setup():
+                    ok = self.brain.auto_setup(progress=lambda m: (print(m), self.hud and self.hud.log(m)))
+                    self.say("My brain is installed and ready." if ok else
+                             "Setup couldn't finish — I'll keep trying in the background. Voice commands work fine meanwhile.")
+                self.say("Setting up my free offline AI now — I'll do it all myself. This is a one-time download.")
+                _th.Thread(target=_setup, daemon=True).start()
+                return "brain setup", True
+            self.say("Brain isn't configured."); return "no brain", False
 
         return None
 
