@@ -1,0 +1,5 @@
+{
+  "_comment": "Add your own voice commands here. Key = what you say, value = app/path/URL to open. Example:",
+  "open my projects": "C:\\Users\\YourName\\Documents\\Projects",
+  "open youtube": "https://www.youtube.com"
+}

@@ -1,0 +1,12 @@
+# Nerv — Windows voice control. No API keys. Everything below is free/offline.
+vosk>=0.3.42            # offline speech-to-text (no key, no internet after model download)
+sounddevice>=0.4.6      # microphone
+pyttsx3>=2.90           # offline text-to-speech (Windows SAPI)
+pyautogui>=0.9.54       # mouse / keyboard / screenshot
+psutil>=5.9.0           # CPU / RAM / battery
+keyboard>=0.13.5        # global hotkeys (Ctrl+Alt+N etc.)
+pystray>=0.19.4         # system tray icon
+Pillow>=10.0.0          # tray icon image
+SpeechRecognition>=3.10.0  # fallback STT (free Google web speech, no key)
+requests>=2.31.0        # weather / web (free, no key)
+pywin32>=306; sys_platform == "win32"  # registry (dark mode, startup)
