@@ -127,6 +127,21 @@ class Router:
             cmd = self.custom[text]
             actions._run(["cmd", "/c", "start", "", cmd]); self.say(f"Running {text}."); return text, True
 
+        # ---- compound commands: "open spotify and play rathinamo", "open whatsapp and video call mom" ----
+        m = re.match(r"^((?:open|launch|start|run)\b.+?)\s+and\s+(.+)$", text)
+        if m and not any(k in m.group(1) for k in ("control", "ctrl", "alt", "shift", "windows", "win ")):
+            first, second = m.group(1).strip(), m.group(2).strip()
+            self.say(f"On it — {first}, then {second}.")
+            def _seq():
+                try:
+                    self.handle(first, early=True)
+                    time.sleep(2.5)               # let the app open first
+                    self.handle(second, early=True)
+                except Exception as e:
+                    print(f"[router] compound: {e}")
+            threading.Thread(target=_seq, daemon=True).start()
+            return "compound", True
+
         r = self._route(text)
         if r is not None:
             reply, handled = r
@@ -341,6 +356,58 @@ class Router:
         m = _extract(r"(?:show me how to|show me to|guide me(?: to)?|coach me(?: to)?|teach me(?: to)?) (.+)", t)
         if m and self.agent:
             self.agent.start_task(m, coach=True); return f"coach: {m}", True
+        # --- research / web results IN A SPECIFIC BROWSER (opens, searches, shows — by itself) ---
+        m = re.match(r"^(?:show me|show|find me|find|get me|get|pull up|bring up) (.+?)(?: in| on| using) "
+                     r"(chrome|google chrome|edge|microsoft edge|firefox|the browser|browser)$", t)
+        if m:
+            topic, browser = m.group(1).strip(), m.group(2).strip()
+            scholar = any(k in topic for k in ("research paper", "research", "papers", "paper", "scholar", "journal", "studies", "study"))
+            topic = re.sub(r"^(?:the )?(?:research )?papers? (?:for|on|about) ", "", topic)
+            topic = re.sub(r"^(?:the )?(?:research )?papers? ", "", topic)
+            topic = re.sub(r"^(?:for|on|about) ", "", topic).strip() or topic
+            url = A.browser_search(topic, browser, scholar=scholar)
+            kind = "research papers" if scholar else "results"
+            self.say(f"Showing {kind} for {topic} in {browser}.")
+            return url, True
+        m = re.match(r"^(?:search|google|look up|look for|find)(?: for)? (.+?)(?: in| on| using) "
+                     r"(chrome|google chrome|edge|microsoft edge|firefox|the browser|browser)$", t)
+        if m:
+            topic, browser = m.group(1).strip(), m.group(2).strip()
+            url = A.browser_search(topic, browser, scholar=("research paper" in topic or "papers" in topic))
+            self.say(f"Searching for {topic} in {browser}."); return url, True
+        # --- play a specific song ("play rathinamo", "play believer on youtube") ---
+        m = re.match(r"^play (?:the (?:song|track) |some |music (?:of|by) )?(.+?)(?: on (spotify|youtube))?$", t)
+        if m and m.group(1) not in ("music",):
+            song = m.group(1).strip()
+            app = (m.group(2) or ("youtube" if "youtube" in t else "spotify"))
+            A.play_song(song, app)
+            self.say(f"Playing {song} on {app}.")
+            # if the AI agent is installed it can press play if the first attempt lands on results
+            if self.agent and getattr(self.brain, "available", False):
+                def _assist():
+                    import time as _t
+                    _t.sleep(4)
+                    self.agent.start_task(f"in {app}, play the first search result for {song}")
+                threading.Thread(target=_assist, daemon=True).start()
+            return f"play {song}", True
+        # --- calls via WhatsApp ("video call mom", "call dad on whatsapp") ---
+        m = re.match(r"^(video call|voice call|call|ring) (.+?)(?: on whatsapp)?$", t)
+        if m and len(m.group(2).strip()) > 1:
+            kind, contact = m.group(1), m.group(2).strip()
+            video = "video" in kind
+            res = A.whatsapp_call(contact, video=video)
+            if res == f"calling {contact}":
+                self.say(f"{'Video' if video else 'Voice'} calling {contact} on WhatsApp.")
+            elif res:
+                # chat is open but the call button needs eyes — hand to the AI agent if installed
+                self.say(f"I opened {contact}'s chat on WhatsApp.")
+                if self.agent and getattr(self.brain, "available", False):
+                    self.agent.start_task(f"in WhatsApp, {'video call' if video else 'voice call'} the contact {contact}")
+                else:
+                    self.say(f"The chat with {contact} is open. The call button is at the top right — say 'click on video call', or let my AI finish it once it's installed.")
+            else:
+                self.say(f"I couldn't reach {contact} on WhatsApp right now.")
+            return f"{kind} {contact}", True
         # --- live screen perception ---
         if t in ("what's on my screen", "what is on my screen", "describe screen", "describe my screen",
                  "what do you see", "look at my screen", "read my screen"):

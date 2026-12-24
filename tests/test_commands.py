@@ -309,3 +309,38 @@ def test_config_has_memory_safety_defaults():
     assert s.ram_limit_percent == 85         # RAM guard threshold
     assert s.model_idle_unload_seconds == 300  # frees RAM when idle
     assert s.fallback_enabled is True        # fallback ladders on
+
+# ---------------- real-world multi-step commands ----------------
+def test_compound_open_and_do():
+    import time
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv open spotify and play rathinamo")
+    assert handled is True and reply == "compound"
+    time.sleep(3.0)   # second half runs after the app opens
+    assert any("rathinamo" in s.lower() for s in sp.said)   # both halves executed
+
+def test_play_song():
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv play rathinamo")
+    assert handled is True and "rathinamo" in reply
+
+def test_play_song_on_youtube():
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv play believer on youtube")
+    assert handled is True
+
+def test_whatsapp_video_call():
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv video call mom")
+    assert handled is True and "mom" in reply
+
+def test_show_research_papers_in_chrome():
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv show me the research papers for app development in chrome")
+    assert handled is True
+    assert "scholar.google.com" in reply and "app+development" in reply
+
+def test_search_in_specific_browser():
+    r, sp, _ = make()
+    reply, handled = r.handle("hey nerv search dogs in firefox")
+    assert handled is True and "google.com/search?q=dogs" in reply
