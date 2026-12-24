@@ -1,0 +1,20 @@
+{
+  "wake_words": ["hey nerv", "nerv", "hey computer", "computer", "hey assistant"],
+  "wake_word_enabled": true,
+  "always_listening": true,
+  "push_to_talk_key": "ctrl+alt+n",
+  "toggle_listening_key": "ctrl+alt+m",
+  "grid_key": "ctrl+alt+g",
+  "stt_engine": "vosk",
+  "sample_rate": 16000,
+  "tts_rate": 175,
+  "tts_voice": "",
+  "speak_responses": true,
+  "hud_always_on_top": true,
+  "hud_opacity": 0.92,
+  "start_minimized_to_tray": false,
+  "run_at_startup": false,
+  "admin_mode": true,
+  "weather_city": "",
+  "notes_file": "C:\\Users\\%USERNAME%\\Documents\\Nerv Notes.txt"
+}
